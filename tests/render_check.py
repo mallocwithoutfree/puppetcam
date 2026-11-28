@@ -23,6 +23,9 @@ Checks (each one exists because the bug it guards against actually shipped once)
   female    - --female adds its four markers (long hair, lashes, lips, bust) and they vanish when switched off
   female_mouth - with lips on, the open mouth is still a cavity (the raised lips must not fill the gap)
   wizard_hat_hair - long hair must not poke through the wizard hat (crown volume once stuck through the brim)
+  wizard_forehead - the band between brim and brows is skin, not hat or hair (a low cone once painted a gray forehead)
+  wizard_temples  - felt hair tufts at the temples from the front (a z-cut once shaved them bald)
+  wizard_beard    - long beard stays opaque looking up (a thin noisy slab once punched a hole)
   timing    - GPU head/body render cost (report only)
 """
 import argparse
@@ -56,8 +59,8 @@ FEM = dict(CFG, headphones=False, glasses=False, hairline="straight", beard_on=F
            hair=p.HAIR["brown"], brow=p.HAIR["brown"], shirt=p.SHIRT["red"], pez=0.3,
            female=True, long_hair=True, lashes=True, lips=True, bust=True)
 
-# the --wizard-hat preset: the hat plus long grey hair and a long grey beard (Gandalf); rounder head
-WIZ = dict(CFG, headphones=False, hairline="straight", beard_on=False, pez=0.3,
+# the --wizard-hat preset: the hat plus long grey hair and a long grey beard; rounder head, no glasses
+WIZ = dict(CFG, headphones=False, glasses=False, hairline="straight", beard_on=False, pez=0.3,
            hair=p.HAIR["gray"], beard=p.HAIR["gray"], brow=p.HAIR["gray"],
            wizard_hat=True, long_hair=True, long_beard=True, full_beard=False, mustache=True)
 
@@ -534,6 +537,79 @@ def check_wizard_hat_hair(r):
     return worst < 80, f"hair pixels through the hat (worst pose): {worst} (< 80)"
 
 
+def check_wizard_forehead(r):
+    """The band between the hat brim and the brows must be skin. A low wide cone once wrapped the
+    forehead in gray hat felt (and the long-hair crown sat on it as bangs). Centre strip, front view
+    and looking up: the pose that made the gray forehead obvious."""
+    g = GpuPuppet(WIZ, p.S, p.PADT, p.OUT_H, p.MOUTH_OPEN, ss=1)
+    # world y 0.12..0.20 is above the eyes (0.07) and below a brim that sits around 0.28
+    y0 = int(p.PADT + (p.ANCHOR[1] - 0.20) * p.S)
+    y1 = int(p.PADT + (p.ANCHOR[1] - 0.12) * p.S)
+    x0, x1 = p.S // 2 - 28, p.S // 2 + 28
+    worst_skin = 1.0
+    worst_note = ""
+    for pitch in (0, -18):
+        g.debug_view = 3
+        c, a, _ = g.head(state(pitch=pitch))
+        g.debug_view = 0
+        ids = np.rint(c[..., 2].astype(np.float32) / 16).astype(int)
+        solid = a[y0:y1, x0:x1] > 0.999
+        n = int(solid.sum())
+        if n < 80:
+            return False, f"forehead strip empty at pitch {pitch} ({n} px)"
+        skin = int(((ids[y0:y1, x0:x1] == M_SKIN) & solid).sum())
+        hair = int(((ids[y0:y1, x0:x1] == M_HAIR) & solid).sum())
+        hat = int(((ids[y0:y1, x0:x1] == M_SHIRT) & solid).sum())
+        share = skin / n
+        if share < worst_skin:
+            worst_skin = share
+            worst_note = f"pitch {pitch}: skin {skin} hair {hair} hat {hat} / {n}"
+    return worst_skin > 0.55, f"forehead skin share {worst_skin:.2f} (> 0.55) {worst_note}"
+
+
+def check_wizard_temples(r):
+    """Wizard long hair must show as felt tufts at the temples, beside the forehead and
+    just under the brim. A hard z-cut once shaved that band bald from the front."""
+    g = GpuPuppet(WIZ, p.S, p.PADT, p.OUT_H, p.MOUTH_OPEN, ss=1)
+    g.debug_view = 3
+    c, a, _ = g.head(state())
+    g.debug_view = 0
+    ids = np.rint(c[..., 2].astype(np.float32) / 16).astype(int)
+    # on-face temples: world y 0.08..0.22 (brim down to the eyes), |x| 0.12..0.20
+    # (wider |x| is the silhouette behind the head, which still counted after a z-cut
+    # shaved the actual tufts)
+    y0 = int(p.PADT + (p.ANCHOR[1] - 0.22) * p.S)
+    y1 = int(p.PADT + (p.ANCHOR[1] - 0.08) * p.S)
+    cx = p.S // 2
+    x0 = int(0.12 * p.S)
+    x1 = int(0.20 * p.S)
+
+    def hair(xa, xb):
+        return int(((ids[y0:y1, xa:xb] == M_HAIR) & (a[y0:y1, xa:xb] > 0.999)).sum())
+
+    left = hair(cx - x1, cx - x0)
+    right = hair(cx + x0, cx + x1)
+    worst = min(left, right)
+    return worst > 200, f"temple hair L {left} R {right} (> 200) rows {y0}:{y1}"
+
+
+def check_wizard_beard(r):
+    """The long beard must stay opaque when looking up. A thin noisy slab once punched a hole
+    through the lower beard. Measured as interior holes of the beard silhouette, not the
+    background beside the tapering tip."""
+    g = GpuPuppet(WIZ, p.S, p.PADT, p.OUT_H, p.MOUTH_OPEN, ss=1)
+    _, a, _ = g.head(state(pitch=-18))
+    y0 = int(p.OUT_H * 0.70)
+    roi = a[y0:]
+    solid = (roi > 0.5).astype(np.uint8)
+    cnts, _ = cv2.findContours(solid, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    filled = np.zeros_like(solid)
+    cv2.drawContours(filled, cnts, -1, 1, -1)
+    core = cv2.erode(filled, np.ones((7, 7), np.uint8)) > 0
+    holes = int(((roi < 0.5) & core).sum())
+    return holes < 80, f"beard interior holes looking up: {holes} (< 80)"
+
+
 def check_roll(r):
     """The torso tilts the same way as the head and keeps its collar point pinned (the neck base)."""
     w, h, ox, oy = 400, 300, 200, 100
@@ -644,6 +720,9 @@ def main():
                      ("female", check_female), ("female_mouth", check_female_mouth),
                      ("vulcan", check_vulcan), ("wizard_hat", check_wizard_hat),
                      ("wizard", check_wizard), ("wizard_hat_hair", check_wizard_hat_hair),
+                     ("wizard_forehead", check_wizard_forehead),
+                     ("wizard_temples", check_wizard_temples),
+                     ("wizard_beard", check_wizard_beard),
                      ("teeth", check_teeth),
                      ("timing", timing)):
         ok, msg = fn(r)

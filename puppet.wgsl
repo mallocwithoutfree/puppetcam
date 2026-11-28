@@ -220,8 +220,9 @@ fn skull(q: vec3f) -> vec2f {
     d = smin(d, sdSphere(ax - vec3f(0.13 + 0.01 * sm - 0.012 * g_female, -0.10 + 0.035 * sm + 0.03 * g_female, 0.14 + 0.02 * sm), (0.085 + 0.012 * sm) * (1.0 - 0.14 * g_female)), 0.05);
     // chin: narrower, shorter and tapered when female (a soft chin, not a heavy male jaw)
     d = smin(d, sdEllipsoid(q - vec3f(0.0, -0.31 + 0.04 * g_female, 0.12), vec3f(0.11 * (1.0 - 0.4 * g_female), 0.08 * (1.0 - 0.15 * g_female), 0.09)), 0.05);
-    // jowls: heavy cheek masses sagging beside the chin (nearly gone when female - a smooth soft jawline)
-    let jw = 1.0 - 0.85 * g_female;
+    // jowls: heavy cheek masses sagging beside the chin (nearly gone when female; much lighter on
+    // the wizard so the head reads as a round felt puppet, not a sagging old man)
+    let jw = 1.0 - 0.85 * g_female - 0.70 * g_hat;
     d = smin(d, sdEllipsoid(ax - vec3f(0.165 - 0.03 * g_female, -0.27, 0.11), vec3f(0.1, 0.12, 0.09) * vec3f(jw, 1.0 - 0.5 * g_female, jw)), 0.06);
     // nose: smaller and narrower when female (the bulbous male nose was the biggest masculine tell)
     d = smin(d, sdEllipsoid(q - vec3f(0.0, -0.025, 0.24), vec3f(0.08, 0.09, 0.085) * vec3f(1.0 - 0.45 * g_female, 1.0 - 0.25 * g_female, 1.0 - 0.42 * g_female)), 0.03);
@@ -350,19 +351,23 @@ fn browLockAt(ax: vec3f) -> vec2f {
 // long face-framing hair: volume down each side of the face plus crown/back, carved back off the
 // frontal face so the eyes and nose stay clear. Rides the upper head.
 // --female: a thicker felt bob (not thin hanging curtains). --wizard-hat: shorter, framing only
-// to the jaw so the hair does not hang as tails beside the beard; the crown stays under the brim.
+// to the jaw, plus felt tufts at the temples under the brim; the crown stays under the hat.
 fn longHair(q: vec3f) -> f32 {
     let ax = vec3f(abs(q.x), q.y, q.z);
     let t = clamp((0.14 - ax.y) / 0.78, 0.0, 1.0);         // 0 at the temple .. 1 at the tail
     let cx = 0.22 - 0.03 * t - 0.015 * g_female;
-    let halfw = mix(0.034 + 0.050 * g_female, 0.014 + 0.040 * g_female, t);
+    let halfw = mix(0.034 + 0.050 * g_female + 0.016 * g_hat, 0.014 + 0.040 * g_female, t);
     let cyc = mix(-0.24 + 0.10 * g_female, -0.10, g_hat);
-    let cyh = mix(0.42 - 0.10 * g_female, 0.31, g_hat);
+    let cyh = mix(0.42 - 0.10 * g_female, 0.28, g_hat);
     var d = sdRoundBox(ax - vec3f(cx, cyc, 0.0), vec3f(halfw, cyh, 0.11 + 0.03 * g_female), 0.03 + 0.03 * g_female);
     let crh = mix(0.26 + 0.05 * g_female, 0.14, g_hat);
     d = smin(d, sdEllipsoid(q - vec3f(0.0, mix(0.10, 0.02, g_hat), -0.03),
                             vec3f(0.26 + 0.05 * g_female, crh, 0.26 + 0.02 * g_female)), 0.1);
     d = smin(d, sdEllipsoid(ax - vec3f(0.23, -0.10, 0.02), vec3f(0.10, 0.26, 0.14)) + (1.0 - g_female) * 1e3, 0.08);
+    // wizard: felt tufts at the temples, under the brim, not a curtain over the face
+    var tuft = sdEllipsoid(ax - vec3f(0.19, 0.12, 0.08), vec3f(0.075, 0.085, 0.065));
+    tuft = smin(tuft, sdEllipsoid(ax - vec3f(0.21, 0.00, 0.05), vec3f(0.07, 0.12, 0.07)), 0.05);
+    d = smin(d, tuft + (1.0 - g_hat) * 1e3, 0.05);
     d = max(d, -sdEllipsoid(q - vec3f(0.0, -0.05, 0.28), vec3f(0.255, 0.42, 0.18)));
     d -= 0.009 * vnoise(q * vec3f(55.0, 16.0, 55.0));
     return d;
@@ -394,22 +399,22 @@ fn vulcanEars(ax: vec3f) -> f32 {
     return smin(d, tip, 0.03);
 }
 
-// --wizard-hat: a tall, slender wizard hat - a narrow conical crown that bends over and droops to a
-// floppy point, above a modest soft brim. (A short wide cone read as a flat-brim hat, not a wizard's.)
+// --wizard-hat: a tall floppy felt hat perched on the crown. The brim sits above the brows so the
+// forehead stays skin; a low wide cone once wrapped the face in gray (the "gray forehead"). Sides
+// droop; the front stays up and does not project forward as a visor (looking up hid the forehead).
+// The cone is plane-cut below the brim so sdTaper's base-sphere cannot wrap the face. Tip inside PADT.
 // q = head local point; felt, reuses M_SHIRT (no shirt in the head pass)
 fn wizardHat(q: vec3f) -> f32 {
-    // the hat sits LOW on the head (brim down around the temples, not perched on the crown). Wide brim
-    // that curves DOWN at the edges (a thin cap of a big sphere centred below the hat) so it droops like
-    // floppy felt. The whole hat is kept within the head-canvas headroom (PADT) so the tip is not clipped.
-    let R = 0.85;
-    let bc = q - vec3f(0.0, 0.24 - R, 0.0);
+    let R = 0.90;
+    let bc = q - vec3f(0.0, 0.34 - R, 0.0);
     var brim = abs(length(bc) - R) - 0.018;
-    brim = max(brim, length(vec2f(q.x, q.z / 0.72)) - 0.46);   // really wide at the sides, shallower front/back
-    brim = max(brim, 0.04 - q.y);                              // drooping cap
-    // crown is a WIDE cone from the brim straight up to a point - it encloses the whole head, so the head
-    // (and hair) can't bulge out between the cone and the brim as a "dome". Then a floppy drooping tip
-    var cone = sdTaper(q, vec3f(0.0, 0.19, 0.0), vec3f(0.03, 0.52, 0.04), 0.25, 0.02);
-    cone = min(cone, sdTaper(q, vec3f(0.03, 0.52, 0.04), vec3f(0.06, 0.45, 0.22), 0.02, 0.0015));
+    brim = max(brim, length(vec2f(q.x, q.z / 0.70)) - 0.42);
+    let front = smoothstep(-0.02, 0.14, q.z);
+    brim = max(brim, mix(0.14, 0.26, front) - q.y);         // floor: 0.26 at front, 0.14 at back
+    brim = max(brim, q.z - 0.14);                           // no visor past the brow depth
+    var cone = sdTaper(q, vec3f(0.0, 0.32, -0.04), vec3f(0.04, 0.55, 0.04), 0.15, 0.018);
+    cone = min(cone, sdTaper(q, vec3f(0.04, 0.55, 0.04), vec3f(0.09, 0.47, 0.20), 0.018, 0.0015));
+    cone = max(cone, mix(0.22, 0.28, front) - q.y);          // no base-sphere wrapping the forehead
     var d = smin(brim, cone, 0.04);
     return d - 0.006 * vnoise(q * vec3f(45.0, 45.0, 45.0));
 }
@@ -436,9 +441,9 @@ fn upperParts(q: vec3f) -> vec2f {
     if (g_longhair > 0.5) {
         var h = longHair(q);
         if (g_hat > 0.5) {
-            // hair minus an expanded hat: a negative margin left hair as the outer surface on the brim
-            h = max(h, -wizardHat(q) + 0.04);
-            h = max(h, q.y - 0.14);
+            // under the hat: never through the brim. Temple tufts live below this plane.
+            h = max(h, -wizardHat(q) + 0.05);
+            h = max(h, q.y - 0.20);
         }
         r = U(r, vec2f(h, M_HAIR));
     }
@@ -490,10 +495,11 @@ fn longBeard(q: vec3f) -> f32 {
     // an acute upside-down triangle: a flat top at the jaw (below the mouth) tapering straight to a single
     // long point. Not face-hugging (it does not climb the cheeks). Rides the jaw, so it swings with the mouth
     var p = q;
-    p.z = (q.z - 0.13) * 1.5 + 0.13;                       // flatten front-to-back into a triangular slab
-    var d = sdTaper(p, vec3f(0.0, -0.2, 0.13), vec3f(0.0, -0.70, 0.11), 0.17, 0.004);
+    p.z = (q.z - 0.13) * 1.15 + 0.13;                      // flatten front-to-back, keep enough thickness
+    var d = sdTaper(p, vec3f(0.0, -0.2, 0.13), vec3f(0.0, -0.70, 0.11), 0.17, 0.028);
     d = max(d, q.y + 0.2);                                 // flat top at the jaw, below the mouth (no cap over the lip)
-    return d - 0.012 * vnoise(q * vec3f(60.0, 8.0, 60.0));
+    d = smin(d, sdEllipsoid(q - vec3f(0.0, -0.42, 0.12), vec3f(0.10, 0.22, 0.08)), 0.06);
+    return d - 0.006 * vnoise(q * vec3f(60.0, 8.0, 60.0));
 }
 
 fn lowerParts(q: vec3f) -> vec2f {

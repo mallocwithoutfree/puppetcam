@@ -676,9 +676,9 @@ def main():
             cfg["hairline"] = "straight"
         cfg.update(vulcan=True, headphones=False)
     if args.wizard_hat:
-        # a wizard: the hat plus long grey hair and a long grey beard (Gandalf). Colours and facial hair
+        # a wizard: the hat plus long grey hair and a long grey beard. Colours and facial hair
         # stay overridable; the hat brim and the hair clip the headphones, so those come off
-        cfg.update(wizard_hat=True, long_hair=True, long_beard=True, headphones=False)
+        cfg.update(wizard_hat=True, long_hair=True, long_beard=True, headphones=False, glasses=False)
         if args.hairline == "widow":
             cfg["hairline"] = "straight"                   # hair flows back under the hat, no peak
         if args.pez is None:
