@@ -22,6 +22,7 @@ Checks (each one exists because the bug it guards against actually shipped once)
   mouth     - the open mouth is a cavity: depth through the opening well behind the lips (a sack read as a red pillow)
   female    - --female adds its four markers (long hair, lashes, lips, bust) and they vanish when switched off
   female_mouth - with lips on, the open mouth is still a cavity (the raised lips must not fill the gap)
+  female_crown - looking up, the bob covers the crown (the face carve once cut a centre part)
   wizard_hat_hair - long hair must not poke through the wizard hat (crown volume once stuck through the brim)
   wizard_forehead - the band between brim and brows is skin, not hat or hair (a low cone once painted a gray forehead)
   wizard_temples  - felt hair tufts at the temples from the front (a z-cut once shaved them bald)
@@ -292,7 +293,8 @@ def check_outline(r):
     sides of the head too: the mouth's cut face ran out to the outline as a seam, with a notch in the jaw.
     Measures (material debug view) the closest the mouth material gets to the near-side outline, px."""
     # no supersampling: every pixel is one ray, so ids are exact (downsampling averaged neighbouring ids,
-    # e.g. brow and skin, into the mouth's)
+    # e.g. brow and skin, into the mouth's). Debug-view-3 halo must encode ids too: felt albedo
+    # (gray hair red ≈ 128) otherwise aliases as M_MOUTH at the silhouette.
     g = GpuPuppet(dict(CFG, headphones=False, glasses=False), p.S, p.PADT, p.OUT_H, p.MOUTH_OPEN, ss=1)
     worst = 1e9
     for mo, yaw, pitch in ((0.7, 25, -10), (0.7, 32, -15), (1.0, 30, 0)):
@@ -390,6 +392,27 @@ def check_female_mouth(r):
         col = depth[int(n[1]) + 20: int(n[1]) + 200, x - 2: x + 3].mean(1)
         worst = min(worst, float(col.max() - np.percentile(col, 10)))
     return worst > 0.08, f"female open-mouth cavity depth (lips on): {worst:.3f} (> 0.08)"
+
+
+def check_female_crown(r):
+    """Looking up, the female bob must cover the crown. The face carve once cut a groove that
+    showed as a centre part (dark split over the forehead when the head tilted back)."""
+    g = GpuPuppet(FEM, p.S, p.PADT, p.OUT_H, p.MOUTH_OPEN, ss=1)
+    g.debug_view = 3
+    c, a, _ = g.head(state(pitch=-18))
+    g.debug_view = 0
+    ids = np.rint(c[..., 2].astype(np.float32) / 16).astype(int)
+    # world y 0.24..0.32: hairline to crown, centre strip. Forehead (below 0.22) is supposed to be skin.
+    y0 = int(p.PADT + (p.ANCHOR[1] - 0.32) * p.S)
+    y1 = int(p.PADT + (p.ANCHOR[1] - 0.24) * p.S)
+    x0, x1 = p.S // 2 - 20, p.S // 2 + 20
+    solid = a[y0:y1, x0:x1] > 0.999
+    n = int(solid.sum())
+    if n < 200:
+        return False, f"crown strip empty looking up ({n} px)"
+    hair = int(((ids[y0:y1, x0:x1] == M_HAIR) & solid).sum())
+    share = hair / n
+    return share > 0.85, f"crown hair share looking up {share:.2f} (> 0.85) {hair}/{n}"
 
 
 M_SKIN, M_BEARD, M_BROW, M_SHIRT = 0, 2, 10, 11       # puppet.wgsl material ids
@@ -718,6 +741,7 @@ def main():
                      ("hairline", check_hairline), ("roll", check_roll), ("mouth", check_mouth),
                      ("outline", check_outline), ("smile", check_smile),
                      ("female", check_female), ("female_mouth", check_female_mouth),
+                     ("female_crown", check_female_crown),
                      ("vulcan", check_vulcan), ("wizard_hat", check_wizard_hat),
                      ("wizard", check_wizard), ("wizard_hat_hair", check_wizard_hat_hair),
                      ("wizard_forehead", check_wizard_forehead),

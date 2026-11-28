@@ -66,8 +66,8 @@ const SMILE_UP = 2.4;  // smile (corners = +1) turns the curve from DROOP to -1.
 const FROWN_DOWN = 0.5; // frown (corners = -1) deepens it to 1.5 * DROOP
 const SMILE_LIFT_CUT = 0.45; // smiling, the upper head lifts 45 % less (must match puppet_gpu.py)
 const SMILE_JAW = 1.2;  // ...and the jaw drops 2.2x as far
-const EYE_R = 0.056;
-const EYE_C = vec3f(0.082, 0.07, 0.175);
+const EYE_R = 0.062;
+const EYE_C = vec3f(0.082, 0.07, 0.195);
 
 // ------------------------------------------------------------------ helpers
 
@@ -174,7 +174,8 @@ fn headBase(q: vec3f) -> f32 {
     // taper the whole width in a bit when female (a narrower, softer face, not a broad male skull)
     c.x = c.x / (1.0 - 0.06 * g_female);
     let e = sdEllipsoid(c, vec3f(0.25, hy, 0.21));
-    let b = sdRoundBox(c, vec3f(0.245, hy, 0.205), 0.13);
+    // stuffed-bag rounding: even a "block" head is a sewn box of fleece, not a brick
+    let b = sdRoundBox(c, vec3f(0.245, hy, 0.205), 0.14);
     return mix(e, b, g_pez) * 0.93;
 }
 
@@ -208,28 +209,30 @@ fn hairAmt(q: vec3f) -> f32 {
     return hair;
 }
 
-// sculpted felt head: dome, brow ridge, cheeks, chin, nose, nostrils, raised hair cap
+// stuffed felt bag: a lumpy fleece head with features sitting on it (brows, nose, hair), not a
+// sculpted skull. Dome, a slight brow fold, cheeks, chin, a sewn-on nose, raised hair cap.
 fn skull(q: vec3f) -> vec2f {
     var d = headBase(q);
-    // brow ridge: softer and less projecting when female (a heavy brow bone reads masculine)
-    d = smin(d, sdEllipsoid(q - vec3f(0.0, 0.135, 0.165), vec3f(0.20, 0.045, 0.06) * vec3f(1.0, 1.0 - 0.5 * g_female, 1.0 - 0.45 * g_female)), 0.04);
+    // stuffing: overstuffed bag, lumps push OUT (inward carve ate the mouth-to-outline margin)
+    d -= 0.010 * max(vnoise(q * vec3f(5.2, 4.1, 5.2)) - 0.30, 0.0);
+    // brow fold: a slight rise in the bag (the brows themselves are applied hair on top)
+    d = smin(d, sdEllipsoid(q - vec3f(0.0, 0.135, 0.165), vec3f(0.18, 0.032, 0.038) * vec3f(1.0, 1.0 - 0.5 * g_female, 1.0 - 0.45 * g_female)), 0.05);
     let ax = vec3f(abs(q.x), q.y, q.z);
-    // cheeks: a smile pushes them up and out (apple cheeks)
+    // cheeks: a smile pushes them up and out (apple cheeks); small, like stuffing, not cheekbones
     let sm = max(g_corners, 0.0);
-    // cheeks: higher and smaller when female (soft cheekbones, not heavy jowly cheeks)
     d = smin(d, sdSphere(ax - vec3f(0.13 + 0.01 * sm - 0.012 * g_female, -0.10 + 0.035 * sm + 0.03 * g_female, 0.14 + 0.02 * sm), (0.085 + 0.012 * sm) * (1.0 - 0.14 * g_female)), 0.05);
     // chin: narrower, shorter and tapered when female (a soft chin, not a heavy male jaw)
     d = smin(d, sdEllipsoid(q - vec3f(0.0, -0.31 + 0.04 * g_female, 0.12), vec3f(0.11 * (1.0 - 0.4 * g_female), 0.08 * (1.0 - 0.15 * g_female), 0.09)), 0.05);
-    // jowls: heavy cheek masses sagging beside the chin (nearly gone when female; much lighter on
-    // the wizard so the head reads as a round felt puppet, not a sagging old man)
+    // jowls: fabric beside the chin. Outline check needs this blob: a fully open mouth at
+    // yaw 30° once ran the cut face to the silhouette when they were scaled down.
     let jw = 1.0 - 0.85 * g_female - 0.70 * g_hat;
     d = smin(d, sdEllipsoid(ax - vec3f(0.165 - 0.03 * g_female, -0.27, 0.11), vec3f(0.1, 0.12, 0.09) * vec3f(jw, 1.0 - 0.5 * g_female, jw)), 0.06);
-    // nose: smaller and narrower when female (the bulbous male nose was the biggest masculine tell)
-    d = smin(d, sdEllipsoid(q - vec3f(0.0, -0.025, 0.24), vec3f(0.08, 0.09, 0.085) * vec3f(1.0 - 0.45 * g_female, 1.0 - 0.25 * g_female, 1.0 - 0.42 * g_female)), 0.03);
+    // nose: a felt bulb sitting on the bag; smaller and narrower when female
+    d = smin(d, sdEllipsoid(q - vec3f(0.0, -0.025, 0.24), vec3f(0.08, 0.09, 0.085) * vec3f(1.0 - 0.45 * g_female, 1.0 - 0.25 * g_female, 1.0 - 0.42 * g_female)), 0.022);
     d = max(d, -sdSphere(ax - vec3f(0.032, -0.1, 0.275), 0.015));
     let h = hairAmt(q) * (1.0 - g_hat * smoothstep(0.12, 0.20, q.y));
     if (h > 0.0) {
-        d -= h * (0.014 + 0.006 * vnoise(q * vec3f(70.0, 22.0, 70.0)));
+        d -= h * (0.016 + 0.010 * vnoise(q * vec3f(55.0, 14.0, 55.0)));
     }
     let b = beardAmt(q);
     if (b > 0.0) {
@@ -369,6 +372,8 @@ fn longHair(q: vec3f) -> f32 {
     tuft = smin(tuft, sdEllipsoid(ax - vec3f(0.21, 0.00, 0.05), vec3f(0.07, 0.12, 0.07)), 0.05);
     d = smin(d, tuft + (1.0 - g_hat) * 1e3, 0.05);
     d = max(d, -sdEllipsoid(q - vec3f(0.0, -0.05, 0.28), vec3f(0.255, 0.42, 0.18)));
+    // female: cap the crown AFTER the face carve so looking up doesn't show a centre part
+    d = smin(d, sdEllipsoid(q - vec3f(0.0, 0.26, 0.10), vec3f(0.20, 0.09, 0.16)) + (1.0 - g_female) * 1e3, 0.07);
     d -= 0.009 * vnoise(q * vec3f(55.0, 16.0, 55.0));
     return d;
 }
@@ -744,7 +749,10 @@ fn shade(p: vec3f, rd: vec3f, mat: f32) -> vec3f {
         alb *= 0.82 + 0.22 * vnoise(fq) + 0.12 * vnoise(q * 38.0);
         let b = vec3f(vnoise(fq + vec3f(7.1, 0.0, 0.0)), vnoise(fq + vec3f(0.0, 3.7, 0.0)),
                       vnoise(fq + vec3f(0.0, 0.0, 5.3))) - vec3f(0.5);
-        n = normalize(n + 0.45 * b);
+        // coarse stuffing bumps: the bag isn't a smooth mill
+        let b2 = vec3f(vnoise(q * 6.5 + vec3f(2.1, 0.0, 0.0)), vnoise(q * 6.5 + vec3f(0.0, 4.3, 0.0)),
+                       vnoise(q * 6.5 + vec3f(0.0, 0.0, 1.9))) - vec3f(0.5);
+        n = normalize(n + 0.45 * b + 0.28 * b2);
         if (mat == M_HAIR || mat == M_BEARD) {
             // strands: streaky along the growth direction
             alb *= 0.65 + 0.6 * vnoise(q * vec3f(260.0, 40.0, 260.0));
@@ -907,6 +915,10 @@ fn fs(@builtin(position) fc: vec4f) -> @location(0) vec4f {
         }
         let n = vnoise(p * 420.0) * 0.7 + vnoise(p * 140.0) * 0.5;
         let a = clamp((1.0 - minD / fuzz) * n * 1.2, 0.0, 1.0);
+        if (P.v[11].x > 2.5) {
+            // debug view 3: ids on the halo too. Felt albedo (gray hair red ≈ 128) aliased as M_MOUTH.
+            return vec4f(mat * 16.0 / 255.0 * a, 0.0, 0.0, a);
+        }
         let col = shade(p, rd, mat);
         return vec4f(pow(clamp(col, vec3f(0.0), vec3f(1.0)), vec3f(1.0 / 2.2)) * a, a);
     }
