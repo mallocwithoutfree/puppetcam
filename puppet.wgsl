@@ -31,7 +31,7 @@ var<private> g_necktop: f32;    // body units above the collar
 var<private> g_hairline: f32;   // 0 widow, 1 straight, 2 receding, 3 bald
 var<private> g_forehead: f32;   // 0..1: front hairline moved back
 var<private> g_female: f32;     // feminine shaping: narrower jaw, slimmer jowls, finer brows
-var<private> g_longhair: f32;   // long face-framing hair curtains + crown volume
+var<private> g_longhair: f32;   // long face-framing hair (felt bob when female) + crown volume
 var<private> g_lashes: f32;     // upper eyelashes
 var<private> g_lips: f32;       // raised, tinted lips around the mouth line
 var<private> g_lipcol: vec3f;   // lip albedo (linear)
@@ -226,7 +226,7 @@ fn skull(q: vec3f) -> vec2f {
     // nose: smaller and narrower when female (the bulbous male nose was the biggest masculine tell)
     d = smin(d, sdEllipsoid(q - vec3f(0.0, -0.025, 0.24), vec3f(0.08, 0.09, 0.085) * vec3f(1.0 - 0.45 * g_female, 1.0 - 0.25 * g_female, 1.0 - 0.42 * g_female)), 0.03);
     d = max(d, -sdSphere(ax - vec3f(0.032, -0.1, 0.275), 0.015));
-    let h = hairAmt(q);
+    let h = hairAmt(q) * (1.0 - g_hat * smoothstep(0.12, 0.20, q.y));
     if (h > 0.0) {
         d -= h * (0.014 + 0.006 * vnoise(q * vec3f(70.0, 22.0, 70.0)));
     }
@@ -347,21 +347,24 @@ fn browLockAt(ax: vec3f) -> vec2f {
     return vec2f(f32(idx), t);
 }
 
-// long face-framing hair: a curtain down each side of the face (tapering to a tail) plus crown/back
-// volume, carved back off the frontal face so the eyes and nose stay clear. Rides the upper head.
+// long face-framing hair: volume down each side of the face plus crown/back, carved back off the
+// frontal face so the eyes and nose stay clear. Rides the upper head.
+// --female: a thicker felt bob (not thin hanging curtains). --wizard-hat: shorter, framing only
+// to the jaw so the hair does not hang as tails beside the beard; the crown stays under the brim.
 fn longHair(q: vec3f) -> f32 {
     let ax = vec3f(abs(q.x), q.y, q.z);
     let t = clamp((0.14 - ax.y) / 0.78, 0.0, 1.0);         // 0 at the temple .. 1 at the tail
-    let cx = 0.22 - 0.03 * t;                              // sits at the outer sides
-    let halfw = mix(0.034, 0.014, t);                      // slim curtain, tapers to a thin tail
-    // --female: long curtains hanging past the jaw. --wizard-hat (g_hat): shorter, framing only to the jaw
-    // so they don't hang as tails beside the long pointy beard
-    let cyc = mix(-0.24, -0.10, g_hat);                    // curtain centre y
-    let cyh = mix(0.42, 0.31, g_hat);                      // curtain half-height
-    var d = sdRoundBox(ax - vec3f(cx, cyc, 0.0), vec3f(halfw, cyh, 0.11), 0.03);
-    d = smin(d, sdEllipsoid(q - vec3f(0.0, 0.1, -0.03), vec3f(0.25, 0.26, 0.25)), 0.1);  // crown + back, hugging
-    d = max(d, -sdEllipsoid(q - vec3f(0.0, -0.05, 0.28), vec3f(0.255, 0.42, 0.18)));      // keep off the face
-    d -= 0.009 * vnoise(q * vec3f(55.0, 16.0, 55.0));      // fiber
+    let cx = 0.22 - 0.03 * t - 0.015 * g_female;
+    let halfw = mix(0.034 + 0.050 * g_female, 0.014 + 0.040 * g_female, t);
+    let cyc = mix(-0.24 + 0.10 * g_female, -0.10, g_hat);
+    let cyh = mix(0.42 - 0.10 * g_female, 0.31, g_hat);
+    var d = sdRoundBox(ax - vec3f(cx, cyc, 0.0), vec3f(halfw, cyh, 0.11 + 0.03 * g_female), 0.03 + 0.03 * g_female);
+    let crh = mix(0.26 + 0.05 * g_female, 0.14, g_hat);
+    d = smin(d, sdEllipsoid(q - vec3f(0.0, mix(0.10, 0.02, g_hat), -0.03),
+                            vec3f(0.26 + 0.05 * g_female, crh, 0.26 + 0.02 * g_female)), 0.1);
+    d = smin(d, sdEllipsoid(ax - vec3f(0.23, -0.10, 0.02), vec3f(0.10, 0.26, 0.14)) + (1.0 - g_female) * 1e3, 0.08);
+    d = max(d, -sdEllipsoid(q - vec3f(0.0, -0.05, 0.28), vec3f(0.255, 0.42, 0.18)));
+    d -= 0.009 * vnoise(q * vec3f(55.0, 16.0, 55.0));
     return d;
 }
 
@@ -431,7 +434,13 @@ fn upperParts(q: vec3f) -> vec2f {
         r = U(r, vec2f(teethRow(q, -0.151, 0.015), M_BUTTON));   // upper row hangs from the palate
     }
     if (g_longhair > 0.5) {
-        r = U(r, vec2f(longHair(q), M_HAIR));
+        var h = longHair(q);
+        if (g_hat > 0.5) {
+            // hair minus an expanded hat: a negative margin left hair as the outer surface on the brim
+            h = max(h, -wizardHat(q) + 0.04);
+            h = max(h, q.y - 0.14);
+        }
+        r = U(r, vec2f(h, M_HAIR));
     }
     if (g_lashes > 0.5) {
         r = U(r, vec2f(lashes(ax), M_LASH));

@@ -163,9 +163,10 @@ Head renders at 1.5× supersampling (same look as 2× at output size; 2× starve
 | No filler in the mouth gap; corners closed by the hinge rotation fading out; `mouth` check measures depth through the opening (0.212 vs 0.067 for the old pillow) | A sack bulged forward ("red pillow"); its offcut floated as a lump; flat web walls read as skin flaps |
 | One warped skull, not two rotated halves unioned; rotation fully faded inside the outline (0.24 < jaw ~0.27); `outline` check (mouth ≥ 8 px from the near outline; screenshot version: 0) | Rigid split opened the sides: seam from mouth corner to outline + jaw notch; overlapping halves creased; a fade ending at 0.30 left a speck on the outline |
 | `--female` lips are a raised band carved into the skull along the mouth line, so the hinge cut parts them into an upper/lower lip; they ride the warp like the skin, never fill the gap (`female_mouth` check: cavity depth 0.208, same as male) | Lips drawn as separate geometry in the gap would reintroduce the "red pillow" / blocked-cavity bugs |
-| `--female` long hair + lashes live in `upperParts` (ride the scalp, not the jaw); the hair curtain is carved back off the frontal face so eyes/nose stay clear; new materials `M_LIP`=13, `M_LASH`=15 kept < 16 so debug-view-3 ids don't overflow | Hair in `lowerParts` would swing with the jaw; a face-covering curtain hides the eyes; `M_LIP`=16 overflowed the id debug view (16·16 > 255) |
+| `--female` long hair + lashes live in `upperParts` (ride the scalp, not the jaw); the hair is a thicker felt bob, carved back off the frontal face so eyes/nose stay clear; new materials `M_LIP`=13, `M_LASH`=15 kept < 16 so debug-view-3 ids don't overflow | Hair in `lowerParts` would swing with the jaw; a face-covering curtain hides the eyes; `M_LIP`=16 overflowed the id debug view (16·16 > 255); thin hanging curtains read as an old-woman wig |
 | `--wizard-hat` reuses `M_SHIRT`=11 in the head pass (head and body are separate renders, `g_mode`; no shirt in the head), so `albedo` branches `M_SHIRT` on `g_mode` (gray hat vs shirt color). `--vulcan` ears reuse `M_SKIN`; both hat and ears ride `upperParts` (never cut by the hinge) | A new material id would be 16 and overflow debug-view-3 (ids must stay < 16); a felt hat with a non-felt id (reusing M_PHONE/M_PAD) would get a plastic specular; geometry in `lowerParts` would swing with the jaw |
 | `--wizard-hat` is a preset (CLI, overridable): the hat + `long_hair` + `long_beard` + full beard + mustache, grey by default. `long_beard` (`g_longbeard`=`v[11].w`) lives in `lowerParts` so it hangs from and swings with the jaw; the goatee block there was changed to `U(...)` (union), not overwrite, so a long beard and goatee coexist | A long beard in `upperParts` wouldn't swing with the jaw; the goatee's `r = vec2f(...)` overwrite erased a long beard set before it |
+| `--wizard-hat` carves long hair with an expanded hat (`max(hair, -hat+0.04)` and `max(hair, y-0.14)`); the crown ellipsoid is shorter with the hat on; skull `hairAmt` fades out above the brim. `wizard_hat_hair` check: < 80 M_HAIR pixels where the hat-only render is M_SHIRT | Crown hair once poked through the brim (grey-on-grey hid it); a negative margin left hair as the outer surface |
 | `--vulcan` upswept brows via `g_vulcan` in `browFlow`/`browOuter` (outer end sweeps up, not droops); bowl fringe via `--hairline straight` set in Python plus a small `g_vulcan` drop in `hairAmt`; all gated so `g_vulcan`=0 is byte-identical to the old brow | Hard-coding the sweep would change every puppet's brows; a separate bowl hairline enum would duplicate `straight` |
 | `--teeth` (`g_teeth`=`v[3].w`, a free lane in the skin slot) reuses `M_BUTTON`=12 for enamel (off-white, glossy, not felt; buttons are body-only, so no `g_mode` branch needed). The upper row is in `upperParts` (rides the palate) and the lower row in `lowerParts` (swings with the jaw); both recessed ~0.04 behind the lips so the closed solid skull hides the whole set | A new material id would be 16 and overflow debug-view-3 (ids must stay < 16); both rows in one part would not part when the mouth opens; teeth level with the lip front would poke through the closed mouth |
 | Smile/frown (`corners` = 1.6·(smile − frown) blendshapes) bends the hinge curve itself: `mouthDroop()` = DROOP·(1 − 2.4·smile + 0.5·frown); smiling, upper lift ×(1 − 0.45) and jaw ×2.2 (open "D" grin), cheeks rise; `SMILE_LIFT_CUT` mirrored in `nose_point`; `smile` check (centreline ends: frown 50 / neutral 36 / smile −40 px) | Smile only bent the drawn closed-mouth line; open mouth identical at any expression |
@@ -216,7 +217,7 @@ Add a check to `tests/render_check.py` for any new visual bug before fixing it.
 | `--skin` light/medium/tan/deep | medium | |
 | `--hair`, `--beard`, `--brows` gray/salt/white/brown/black | auto (else salt / gray / = beard) | override auto-style |
 | `--no-beard`, `--full-beard`, `--mustache`, `--no-mustache` | auto | override detected facial hair |
-| `--female` | off | preset: long face-framing hair, eyelashes, lips, bust; softened face (smaller/narrower nose, finer arched brows, softer brow ridge, slimmer jaw, no jowls, shorter tapered chin — all gated on `g_female`); no facial hair; headphones off. Each underlying switch still overridable |
+| `--female` | off | preset: rounder head (`pez` 0.3 unless given), brown felt bob, eyelashes, lips, bust; softened face (smaller/narrower nose, finer arched brows, softer brow ridge, slimmer jaw, no jowls, shorter tapered chin — all gated on `g_female`); no glasses, no facial hair; headphones off. Each underlying switch still overridable |
 | `--vulcan` | off | pointed ears + upswept brows + straight bowl hairline; headphones off (cups cover the ears). Independent flag, combinable with any look |
 | `--wizard-hat` | off | full wizard (Gandalf) preset: tall pointed grey felt hat + long grey hair + long grey beard + mustache; headphones off. Colour/facial-hair switches still override; combinable with any look |
 | `--teeth` | off | upper + lower rows of teeth, revealed when the mouth opens, hidden behind the closed lips. Independent flag, combinable with any look |
@@ -227,11 +228,11 @@ Add a check to `tests/render_check.py` for any new visual bug before fixing it.
 | `--shirt` blue/navy/red/green/plaid-gray | blue | plaid-gray is solid gray |
 | `--lid` | 0.35 | 0–0.9 |
 | `--scale` | 2.4 | head size vs face |
-| `--pez` | 1.0 | 0 oval – 1 block; arg defaults to None → resolves to 1.0, but `--wizard-hat` rounds it to 0.3 unless given |
+| `--pez` | 1.0 | 0 oval – 1 block; arg defaults to None → resolves to 1.0, but `--female` and `--wizard-hat` round it to 0.3 unless given |
 | `--long` | 1.0 | 0–1.2 |
 | `--lift` | 0.15 | fraction of face height |
-| `--body-size` | 1.25 | |
-| `--shoulders` | 0.80 | 0.5–1.2 |
+| `--body-size` | 0.85 | |
+| `--shoulders` | 0.65 | 0.5–1.2 |
 | `--neck` | 0.45 | collar below head center (0.2 tucks the head onto the collar; max ~0.62) |
 | `--body-follow` | 1.0 | 1 = rigid |
 | `--mouth-gain` | 2.2 | jawOpen multiplier |

@@ -22,6 +22,7 @@ Checks (each one exists because the bug it guards against actually shipped once)
   mouth     - the open mouth is a cavity: depth through the opening well behind the lips (a sack read as a red pillow)
   female    - --female adds its four markers (long hair, lashes, lips, bust) and they vanish when switched off
   female_mouth - with lips on, the open mouth is still a cavity (the raised lips must not fill the gap)
+  wizard_hat_hair - long hair must not poke through the wizard hat (crown volume once stuck through the brim)
   timing    - GPU head/body render cost (report only)
 """
 import argparse
@@ -513,6 +514,26 @@ def check_wizard(r):
     return not bad, f"wizard preset: beard px {beard}, hair px {hair}, hat px {hat} {bad[:2]}"
 
 
+def check_wizard_hat_hair(r):
+    """Long hair must not poke through the wizard hat. The crown hair ellipsoid once stuck through
+    the brim (grey-on-grey hid it; a darker hair colour made the leak obvious). Measured as M_HAIR
+    pixels in the with-hair render that land where the hat-only render is M_SHIRT."""
+    hat_only = GpuPuppet(dict(WIZ, long_hair=False), p.S, p.PADT, p.OUT_H, p.MOUTH_OPEN, ss=1)
+    both = GpuPuppet(WIZ, p.S, p.PADT, p.OUT_H, p.MOUTH_OPEN, ss=1)
+    worst = 0
+    for yaw in (-20, 0, 20):
+        def idmap(g):
+            g.debug_view = 3
+            c, a, _ = g.head(state(yaw=yaw))
+            g.debug_view = 0
+            return np.rint(c[..., 2].astype(np.float32) / 16).astype(int), a > 0.999
+        ih, ah = idmap(hat_only)
+        ib, ab = idmap(both)
+        hat_region = (ih == M_SHIRT) & ah
+        worst = max(worst, int(((ib == M_HAIR) & ab & hat_region).sum()))
+    return worst < 80, f"hair pixels through the hat (worst pose): {worst} (< 80)"
+
+
 def check_roll(r):
     """The torso tilts the same way as the head and keeps its collar point pinned (the neck base)."""
     w, h, ox, oy = 400, 300, 200, 100
@@ -622,7 +643,8 @@ def main():
                      ("outline", check_outline), ("smile", check_smile),
                      ("female", check_female), ("female_mouth", check_female_mouth),
                      ("vulcan", check_vulcan), ("wizard_hat", check_wizard_hat),
-                     ("wizard", check_wizard), ("teeth", check_teeth),
+                     ("wizard", check_wizard), ("wizard_hat_hair", check_wizard_hat_hair),
+                     ("teeth", check_teeth),
                      ("timing", timing)):
         ok, msg = fn(r)
         ok_all &= ok
