@@ -158,15 +158,15 @@ silently set to the nearest limit.
 
 | Switch | Default | Values | Description |
 |---|---|---|---|
-| `--female` | off | flag | Feminine puppet preset: long face-framing hair, eyelashes, lips, and a bust, plus a softened face — smaller nose, finer arched brows, slimmer jaw, no jowls, a shorter tapered chin. Turns off facial hair and the headphones (the cups clip the hair curtains). Every underlying switch (`--hair`, `--shirt`, `--hairline`, …) still applies alongside it. |
+| `--female` | off | flag | Feminine puppet preset: a rounder head, brown felt bob, eyelashes, lips, and a bust, plus a softened face — smaller nose, finer arched brows, slimmer jaw, no jowls, a shorter tapered chin. Turns off glasses, facial hair, and the headphones (the cups clip the hair). `--hair`, `--pez`, `--shirt`, `--hairline` still apply alongside it. |
 | `--vulcan` | off | flag | Pointed ears, upswept (angled) brows, and a straight bowl hairline. Turns off the headphones (the cups cover the ears). Combinable with any other look. |
-| `--wizard-hat` | off | flag | Full wizard preset (Gandalf): a tall pointed grey felt hat, long grey hair, and a long grey beard with a mustache. Turns off the headphones (the brim and hair clip the band). Colour and facial-hair switches still apply; combinable with any other look. |
+| `--wizard-hat` | off | flag | Full wizard preset: a tall pointed grey felt hat, long grey hair, and a long grey beard with a mustache. Turns off the headphones and the glasses (the brim clips the band; glasses bury the eyes). Colour and facial-hair switches still apply; combinable with any other look. |
 | `--teeth` | off | flag | Upper and lower rows of teeth, revealed when the mouth opens and hidden behind the lips when it is closed. Combinable with any other look. |
 | `--skin` | `medium` | `light`, `medium`, `tan`, `deep` | Felt skin colour. Not auto-detected, because lighting changes it too much. |
-| `--hair` | auto, else `salt` | `gray`, `salt`, `white`, `brown`, `black` | Head-hair colour. |
+| `--hair` | auto, else `brown` | `gray`, `salt`, `white`, `brown`, `black` | Head-hair colour. |
 | `--beard` | auto, else `gray` | same as `--hair` | Beard and mustache colour. |
-| `--brows` | auto, else beard colour | same as `--hair` | Eyebrow colour. |
-| `--hairline` | `widow` | `widow`, `straight`, `receding`, `bald` | Front hairline. `widow` is a widow's peak, `straight` a square front, `receding` a bald front crown, `bald` a fringe at the sides and back only. |
+| `--brows` | auto, else `brown` | same as `--hair` | Eyebrow colour. |
+| `--hairline` | `receding` | `widow`, `straight`, `receding`, `bald` | Front hairline. `receding` is a high forehead with receded temples and a comb-over on the crown (the default), `widow` a widow's peak, `straight` a square front, `bald` a fringe at the sides and back only. |
 | `--forehead` | `0.0` | `0`–`1` (clamped) | Moves the front hairline up and back for a bigger forehead. `0.35`–`0.5` keeps the widow's peak visible. Has no effect with `bald`. |
 | `--mustache` | auto | flag | Add a mustache. |
 | `--no-mustache` | auto | flag | Remove the mustache. Wins over `--mustache`. |
@@ -192,7 +192,7 @@ current look and says so.
 | Switch | Default | Values | Description |
 |---|---|---|---|
 | `--scale` | `2.4` | > 0 | Puppet head size relative to your face. |
-| `--pez` | `1.0` | `0`–`1` (clamped) | Head squareness: `0` oval, `1` block. `--wizard-hat` rounds it to `0.3` by default (pass `--pez` to override). |
+| `--pez` | `0.35` | `0`–`1` (clamped) | Head squareness: `0` oval, `1` block. Default is a stuffed bag. `--female` and `--wizard-hat` round it to `0.3` by default (pass `--pez` to override). |
 | `--long` | `1.0` | `0`–`1.2` (clamped) | Head length: `0` round, `1.2` long. |
 | `--lift` | `0.15` | fraction of face height | Raises the puppet above your face position. |
 
@@ -202,8 +202,8 @@ current look and says so.
 |---|---|---|---|
 | `--no-body` | off | flag | Head only. |
 | `--shirt` | `blue` | `blue`, `navy`, `red`, `green`, `plaid-gray` | Shirt colour. `plaid-gray` is currently plain gray. |
-| `--body-size` | `1.25` | > 0 | Torso size relative to the head. |
-| `--shoulders` | `0.80` | `0.5`–`1.2` (clamped) | Shoulder width. |
+| `--body-size` | `0.85` | > 0 | Torso size relative to the head. |
+| `--shoulders` | `0.65` | `0.5`–`1.2` (clamped) | Shoulder width. |
 | `--neck` | `0.45` | about `0.2`–`0.62` | Collar distance below the head centre, in head units. Lower values tuck the head onto the collar. The neck length follows it. |
 | `--body-follow` | `1.0` | `0`–`1` | `1` attaches the body rigidly under the head. Lower values add lag. The neck length is clamped either way. |
 

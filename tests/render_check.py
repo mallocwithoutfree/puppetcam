@@ -16,12 +16,26 @@ Checks (each one exists because the bug it guards against actually shipped once)
               (a tilted monitor webcam once pasted a shifted room into the silhouette)
   style     - auto-style facial-hair and color decisions; command-line switches override them
   hairline  - --hairline types differ as named (widow/straight > receding > bald)
+  forehead  - default (receding) look: the band above the brows is not a hair helmet
+  jowls     - the jaw tapers: no second bulge at the chin (chipmunk pouches)
+  combover  - receding hair covers the crown (combed back), temples stay skin
+  goatee    - default goatee covers the chin (a paintbrush once hung off a point)
+  taper     - the hanging goatee narrows to a point (a gray felt sausage once hung off the chin)
+  silk      - hanging goatee is a light silver strand mass (gray felt pile once read as a stuffed pad)
+  pepper    - crown hair is salt-and-pepper (a solid brown cap once sat on the bag)
+  brows     - default brows are dark (pale gray eraser-strips once sat on the bag)
   roll      - the torso tilts the same way as the head, pinned at the base of the neck
   outline   - turned, open mouth: the mouth ends inside the cheek (the hinge once split the sides)
   smile     - smiling turns the mouth up (open or closed), frowning turns it down
   mouth     - the open mouth is a cavity: depth through the opening well behind the lips (a sack read as a red pillow)
   female    - --female adds its four markers (long hair, lashes, lips, bust) and they vanish when switched off
   female_mouth - with lips on, the open mouth is still a cavity (the raised lips must not fill the gap)
+  female_crown - looking up, the bob covers the crown (the face carve once cut a centre part)
+  female_bob - female hair is a pancake bob, not a spherical balloon (a 0.31 crown ellipsoid once read as a 'fro)
+  wizard_hat_hair - long hair must not poke through the wizard hat (crown volume once stuck through the brim)
+  wizard_forehead - the band between brim and brows is skin, not hat or hair (a low cone once painted a gray forehead)
+  wizard_temples  - felt hair tufts at the temples from the front (a z-cut once shaved them bald)
+  wizard_beard    - long beard stays opaque looking up (a thin noisy slab once punched a hole)
   timing    - GPU head/body render cost (report only)
 """
 import argparse
@@ -45,18 +59,18 @@ import puppet_style
 import puppet_gpu as pg
 from puppet_gpu import GpuPuppet
 
-CFG = {"skin": p.SKIN["medium"], "hair": p.HAIR["salt"], "beard": p.HAIR["gray"], "beard_on": True,
-       "glasses": True, "long": 1.0, "shirt": p.SHIRT["blue"], "pez": 1.0, "shoulders": 0.8,
-       "headphones": True, "mustache": False, "full_beard": False, "brow": p.HAIR["gray"],
-       "hairline": "widow", "forehead": 0.0}
+CFG = {"skin": p.SKIN["medium"], "hair": p.HAIR["brown"], "beard": p.HAIR["gray"], "beard_on": True,
+       "glasses": True, "long": 1.0, "shirt": p.SHIRT["blue"], "pez": 0.35, "shoulders": 0.8,
+       "headphones": True, "mustache": False, "full_beard": False, "brow": p.HAIR["brown"],
+       "hairline": "receding", "forehead": 0.0}
 
 # the --female preset: long face-framing hair, eyelashes, lips, bust; no facial hair / headphones
 FEM = dict(CFG, headphones=False, glasses=False, hairline="straight", beard_on=False,
            hair=p.HAIR["brown"], brow=p.HAIR["brown"], shirt=p.SHIRT["red"], pez=0.3,
            female=True, long_hair=True, lashes=True, lips=True, bust=True)
 
-# the --wizard-hat preset: the hat plus long grey hair and a long grey beard (Gandalf); rounder head
-WIZ = dict(CFG, headphones=False, hairline="straight", beard_on=False, pez=0.3,
+# the --wizard-hat preset: the hat plus long grey hair and a long grey beard; rounder head, no glasses
+WIZ = dict(CFG, headphones=False, glasses=False, hairline="straight", beard_on=False, pez=0.3,
            hair=p.HAIR["gray"], beard=p.HAIR["gray"], brow=p.HAIR["gray"],
            wizard_hat=True, long_hair=True, long_beard=True, full_beard=False, mustache=True)
 
@@ -249,10 +263,12 @@ def check_hairline(r):
         top = (np.abs(c.astype(np.int16) - hair).max(-1) < 70) & (a > 0.9)
         counts[hl] = int(top[: c.shape[0] // 2].sum())
     ok = counts["bald"] < counts["receding"] < min(counts["widow"], counts["straight"])
-    # --forehead moves the hairline back: strictly less hair as it grows
+    # --forehead moves the hairline back: strictly less hair as it grows.
+    # Pin widow: receding (the default) already has a bald front, so the steps would flatten.
     fh = []
     for fo in (0.0, 0.5, 1.0):
-        g = renderer(dict(CFG, forehead=fo, hair=p.HAIR["white"], headphones=False, glasses=False))
+        g = renderer(dict(CFG, hairline="widow", forehead=fo, hair=p.HAIR["white"],
+                              headphones=False, glasses=False))
         c, a, _ = g.head(state())
         top = (np.abs(c.astype(np.int16) - hair).max(-1) < 70) & (a > 0.9)
         fh.append(int(top[: c.shape[0] // 2].sum()))
@@ -288,7 +304,8 @@ def check_outline(r):
     sides of the head too: the mouth's cut face ran out to the outline as a seam, with a notch in the jaw.
     Measures (material debug view) the closest the mouth material gets to the near-side outline, px."""
     # no supersampling: every pixel is one ray, so ids are exact (downsampling averaged neighbouring ids,
-    # e.g. brow and skin, into the mouth's)
+    # e.g. brow and skin, into the mouth's). Debug-view-3 halo must encode ids too: felt albedo
+    # (gray hair red ≈ 128) otherwise aliases as M_MOUTH at the silhouette.
     g = GpuPuppet(dict(CFG, headphones=False, glasses=False), p.S, p.PADT, p.OUT_H, p.MOUTH_OPEN, ss=1)
     worst = 1e9
     for mo, yaw, pitch in ((0.7, 25, -10), (0.7, 32, -15), (1.0, 30, 0)):
@@ -386,6 +403,62 @@ def check_female_mouth(r):
         col = depth[int(n[1]) + 20: int(n[1]) + 200, x - 2: x + 3].mean(1)
         worst = min(worst, float(col.max() - np.percentile(col, 10)))
     return worst > 0.08, f"female open-mouth cavity depth (lips on): {worst:.3f} (> 0.08)"
+
+
+def check_female_crown(r):
+    """Looking up, the female bob must cover the crown. The face carve once cut a groove that
+    showed as a centre part (dark split over the forehead when the head tilted back)."""
+    g = GpuPuppet(FEM, p.S, p.PADT, p.OUT_H, p.MOUTH_OPEN, ss=1)
+    g.debug_view = 3
+    c, a, _ = g.head(state(pitch=-18))
+    g.debug_view = 0
+    ids = np.rint(c[..., 2].astype(np.float32) / 16).astype(int)
+    # world y 0.24..0.32: hairline to crown, centre strip. Forehead (below 0.22) is supposed to be skin.
+    y0 = int(p.PADT + (p.ANCHOR[1] - 0.32) * p.S)
+    y1 = int(p.PADT + (p.ANCHOR[1] - 0.24) * p.S)
+    x0, x1 = p.S // 2 - 20, p.S // 2 + 20
+    solid = a[y0:y1, x0:x1] > 0.999
+    n = int(solid.sum())
+    if n < 200:
+        return False, f"crown strip empty looking up ({n} px)"
+    hair = int(((ids[y0:y1, x0:x1] == M_HAIR) & solid).sum())
+    share = hair / n
+    return share > 0.85, f"crown hair share looking up {share:.2f} (> 0.85) {hair}/{n}"
+
+
+def check_female_bob(r):
+    """The female bob is a pancake, not a spherical balloon. A 0.31-radius crown ellipsoid
+    once wrapped the whole upper head as a 'fro (dome drop 0.070 at |x|=0.20). The sides
+    still hang to the jaw so it is a bob, not a skullcap."""
+    g = GpuPuppet(FEM, p.S, p.PADT, p.OUT_H, p.MOUTH_OPEN, ss=1)
+    g.debug_view = 3
+    c, a, _ = g.head(state())
+    g.debug_view = 0
+    ids = np.rint(c[..., 2].astype(np.float32) / 16).astype(int)
+    hair = (a > 0.999) & (ids == M_HAIR)
+    cx = p.S // 2
+    top_row = np.argmax(hair, axis=0)
+    has = hair.any(0)
+
+    def top_y(xw):
+        x = cx + int(round(xw * p.S))
+        if x < 0 or x >= p.S or not has[x]:
+            return None
+        return p.ANCHOR[1] - (top_row[x] - p.PADT) / p.S
+
+    y0 = top_y(0.0)
+    y_l, y_r = top_y(-0.20), top_y(0.20)
+    if y0 is None or y_l is None or y_r is None:
+        return False, f"crown silhouette missing at |x|=0.20 (y0={y0} yl={y_l} yr={y_r})"
+    drop = max(y0 - y_l, y0 - y_r)
+    # jaw-length hair: world y −0.16..−0.08 so the sides still hang (a skullcap has none)
+    yj0 = int(p.PADT + (p.ANCHOR[1] - (-0.08)) * p.S)
+    yj1 = int(p.PADT + (p.ANCHOR[1] - (-0.16)) * p.S)
+    if yj0 > yj1:
+        yj0, yj1 = yj1, yj0
+    jaw = int(hair[yj0:yj1].sum())
+    ok = drop < 0.040 and jaw > 2000
+    return ok, f"bob dome drop {drop:.3f} (< 0.040) jaw hair {jaw} (> 2000)"
 
 
 M_SKIN, M_BEARD, M_BROW, M_SHIRT = 0, 2, 10, 11       # puppet.wgsl material ids
@@ -513,6 +586,316 @@ def check_wizard(r):
     return not bad, f"wizard preset: beard px {beard}, hair px {hair}, hat px {hat} {bad[:2]}"
 
 
+def check_wizard_hat_hair(r):
+    """Long hair must not poke through the wizard hat. The crown hair ellipsoid once stuck through
+    the brim (grey-on-grey hid it; a darker hair colour made the leak obvious). Measured as M_HAIR
+    pixels in the with-hair render that land where the hat-only render is M_SHIRT."""
+    hat_only = GpuPuppet(dict(WIZ, long_hair=False), p.S, p.PADT, p.OUT_H, p.MOUTH_OPEN, ss=1)
+    both = GpuPuppet(WIZ, p.S, p.PADT, p.OUT_H, p.MOUTH_OPEN, ss=1)
+    worst = 0
+    for yaw in (-20, 0, 20):
+        def idmap(g):
+            g.debug_view = 3
+            c, a, _ = g.head(state(yaw=yaw))
+            g.debug_view = 0
+            return np.rint(c[..., 2].astype(np.float32) / 16).astype(int), a > 0.999
+        ih, ah = idmap(hat_only)
+        ib, ab = idmap(both)
+        hat_region = (ih == M_SHIRT) & ah
+        worst = max(worst, int(((ib == M_HAIR) & ab & hat_region).sum()))
+    return worst < 80, f"hair pixels through the hat (worst pose): {worst} (< 80)"
+
+
+def check_wizard_forehead(r):
+    """The band between the hat brim and the brows must not be hat or hair. A low wide cone once
+    wrapped the forehead in gray hat felt (and the long-hair crown sat on it as bangs). Centre
+    strip, front view and looking up: the pose that made the gray forehead obvious. Brows, lids
+    and eyes in this band are the face; they are not the bug."""
+    g = GpuPuppet(WIZ, p.S, p.PADT, p.OUT_H, p.MOUTH_OPEN, ss=1)
+    # world y 0.12..0.20 is above the eyes (0.07) and below a brim that sits around 0.28
+    y0 = int(p.PADT + (p.ANCHOR[1] - 0.20) * p.S)
+    y1 = int(p.PADT + (p.ANCHOR[1] - 0.12) * p.S)
+    x0, x1 = p.S // 2 - 28, p.S // 2 + 28
+    worst = 0.0
+    worst_note = ""
+    for pitch in (0, -18):
+        g.debug_view = 3
+        c, a, _ = g.head(state(pitch=pitch))
+        g.debug_view = 0
+        ids = np.rint(c[..., 2].astype(np.float32) / 16).astype(int)
+        solid = a[y0:y1, x0:x1] > 0.999
+        n = int(solid.sum())
+        if n < 80:
+            return False, f"forehead strip empty at pitch {pitch} ({n} px)"
+        hair = int(((ids[y0:y1, x0:x1] == M_HAIR) & solid).sum())
+        hat = int(((ids[y0:y1, x0:x1] == M_SHIRT) & solid).sum())
+        share = (hair + hat) / n
+        if share > worst:
+            worst = share
+            worst_note = f"pitch {pitch}: hair {hair} hat {hat} / {n}"
+    return worst < 0.20, f"forehead hat+hair share {worst:.2f} (< 0.20) {worst_note}"
+
+
+def check_high_forehead(r):
+    """The default head is a stuffed bag with a high forehead: the band above the brows is not a
+    hair helmet. Widow-peak hair once covered this band. Heavy brows sit in the same rows, so
+    this measures hair share, not skin share."""
+    g = GpuPuppet(dict(CFG, headphones=False, glasses=False), p.S, p.PADT, p.OUT_H, p.MOUTH_OPEN, ss=1)
+    g.debug_view = 3
+    c, a, _ = g.head(state())
+    g.debug_view = 0
+    ids = np.rint(c[..., 2].astype(np.float32) / 16).astype(int)
+    # world y 0.16..0.24: above the brows (~0.15), across the forehead
+    y0 = int(p.PADT + (p.ANCHOR[1] - 0.24) * p.S)
+    y1 = int(p.PADT + (p.ANCHOR[1] - 0.16) * p.S)
+    x0, x1 = p.S // 2 - 40, p.S // 2 + 40
+    solid = a[y0:y1, x0:x1] > 0.999
+    n = int(solid.sum())
+    if n < 200:
+        return False, f"forehead strip empty ({n} px)"
+    skin = int(((ids[y0:y1, x0:x1] == M_SKIN) & solid).sum())
+    hair = int(((ids[y0:y1, x0:x1] == M_HAIR) & solid).sum())
+    share = hair / n
+    return share < 0.10, f"forehead hair share {share:.2f} (< 0.10) skin {skin} hair {hair} / {n}"
+
+
+def _sil_width(a, wy, band=3):
+    y = int(p.PADT + (p.ANCHOR[1] - wy) * p.S)
+    row = a[max(0, y - band): y + band + 1] > 0.999
+    cols = np.nonzero(row.any(0))[0]
+    return int(cols[-1] - cols[0]) if len(cols) else 0
+
+
+def check_jowls(r):
+    """The default head is an oval bag, not a pear: the jaw tapers. Chipmunk jowl pouches once
+    made a second bulge, wider at the chin than at the mouth hinge."""
+    g = GpuPuppet(dict(CFG, headphones=False, glasses=False, beard_on=False),
+                  p.S, p.PADT, p.OUT_H, p.MOUTH_OPEN, ss=1)
+    _, a, _ = g.head(state())
+    hinge = _sil_width(a, -0.16)
+    jowl = _sil_width(a, -0.27)
+    if hinge < 80:
+        return False, f"hinge silhouette empty ({hinge} px)"
+    ratio = jowl / hinge
+    return ratio < 1.02, f"jowl/hinge {ratio:.3f} (< 1.02) jowl {jowl} hinge {hinge}"
+
+
+def check_combover(r):
+    """Receding hair is a comb-over: hair on the crown, skin at the temples. A bald horseshoe
+    (hair only on the upper sides) and a felt helmet wrapping the forehead both failed this."""
+    g = GpuPuppet(dict(CFG, headphones=False, glasses=False), p.S, p.PADT, p.OUT_H, p.MOUTH_OPEN, ss=1)
+    g.debug_view = 3
+    c, a, _ = g.head(state())
+    g.debug_view = 0
+    ids = np.rint(c[..., 2].astype(np.float32) / 16).astype(int)
+
+    def band(y0w, y1w, x0w, x1w):
+        y0 = int(p.PADT + (p.ANCHOR[1] - y1w) * p.S)
+        y1 = int(p.PADT + (p.ANCHOR[1] - y0w) * p.S)
+        if y0 > y1:
+            y0, y1 = y1, y0
+        cx = p.S // 2
+        xa = cx + int(x0w * p.S)
+        xb = cx + int(x1w * p.S)
+        if xa > xb:
+            xa, xb = xb, xa
+        solid = a[y0:y1, xa:xb] > 0.999
+        n = int(solid.sum())
+        hair = int(((ids[y0:y1, xa:xb] == M_HAIR) & solid).sum())
+        skin = int(((ids[y0:y1, xa:xb] == M_SKIN) & solid).sum())
+        return n, hair, skin
+
+    cn, ch, cs = band(0.26, 0.34, -0.10, 0.10)
+    if cn < 200:
+        return False, f"crown strip empty ({cn} px)"
+    crown = ch / cn
+    # temples: forehead corners, in front of the receded line (not the hair on the sides of the head)
+    tn, th, ts = band(0.16, 0.22, 0.08, 0.14)
+    ln, lh, ls = band(0.16, 0.22, -0.14, -0.08)
+    if min(tn, ln) < 80:
+        return False, f"temple strip empty L {ln} R {tn}"
+    temple_hair = max(th / tn, lh / ln)
+    # side hair from the front: a receding comb-over still has hair above the ears, not a tiny top cap
+    sn, sh, ss = band(0.10, 0.22, 0.18, 0.26)
+    side = sh / sn if sn else 0.0
+    ok = crown > 0.40 and temple_hair < 0.22 and side > 0.20
+    return ok, (f"crown hair {crown:.2f} (> 0.40) {ch}/{cn}; "
+                f"temple hair L {lh / ln:.2f} R {th / tn:.2f} (< 0.22); "
+                f"side hair {side:.2f} (> 0.20) {sh}/{sn}")
+
+
+def check_goatee_width(r):
+    """The goatee is a sewn-on felt pad covering the chin, not a thin paintbrush hanging off a point."""
+    g = GpuPuppet(dict(CFG, headphones=False, glasses=False, mustache=False, full_beard=False),
+                  p.S, p.PADT, p.OUT_H, p.MOUTH_OPEN, ss=1)
+    g.debug_view = 3
+    c, a, _ = g.head(state())
+    g.debug_view = 0
+    ids = np.rint(c[..., 2].astype(np.float32) / 16).astype(int)
+    # world y -0.34..-0.26: the chin. Image-row grows downward, so -0.26 (higher) is y0.
+    y0 = int(p.PADT + (p.ANCHOR[1] - (-0.26)) * p.S)
+    y1 = int(p.PADT + (p.ANCHOR[1] - (-0.34)) * p.S)
+    band = (a[y0:y1] > 0.999) & (ids[y0:y1] == M_BEARD)
+    if not band.any():
+        return False, "no goatee at the chin"
+    cols = np.nonzero(band.any(0))[0]
+    span = int(cols[-1] - cols[0])
+    return span > 90, f"goatee width at chin {span} px (> 90)"
+
+
+def check_brows(r):
+    """Default brows are dark, heavy strips. Pale gray felt erasers once sat on the bag."""
+    g = GpuPuppet(dict(CFG, headphones=False, glasses=False), p.S, p.PADT, p.OUT_H, p.MOUTH_OPEN, ss=1)
+    g.debug_view = 3
+    c3, a, _ = g.head(state())
+    g.debug_view = 0
+    col, _, _ = g.head(state())
+    ids = np.rint(c3[..., 2].astype(np.float32) / 16).astype(int)
+    y0 = int(p.PADT + (p.ANCHOR[1] - 0.20) * p.S)
+    y1 = int(p.PADT + (p.ANCHOR[1] - 0.14) * p.S)
+    brow = (a[y0:y1] > 0.999) & (ids[y0:y1] == M_BROW)
+    n = int(brow.sum())
+    if n < 250:
+        return False, f"too few brow pixels {n} (> 250)"
+    lit = float(col[y0:y1][brow].astype(np.float32).mean())
+    return lit < 120, f"brow lightness {lit:.0f} (< 120) n={n}"
+
+
+def check_goatee_taper(r):
+    """The hanging goatee tapers to a point. A gray felt sausage (tip almost as wide as the chin)
+    once hung off the bag; the target likeness is a long pointed beard."""
+    g = GpuPuppet(dict(CFG, headphones=False, glasses=False, mustache=False, full_beard=False),
+                  p.S, p.PADT, p.OUT_H, p.MOUTH_OPEN, ss=1)
+    g.debug_view = 3
+    c, a, _ = g.head(state())
+    g.debug_view = 0
+    ids = np.rint(c[..., 2].astype(np.float32) / 16).astype(int)
+
+    def width(y0w, y1w):
+        y0 = int(p.PADT + (p.ANCHOR[1] - y1w) * p.S)
+        y1 = int(p.PADT + (p.ANCHOR[1] - y0w) * p.S)
+        if y0 > y1:
+            y0, y1 = y1, y0
+        band = (a[y0:y1] > 0.999) & (ids[y0:y1] == M_BEARD)
+        if not band.any():
+            return 0
+        cols = np.nonzero(band.any(0))[0]
+        return int(cols[-1] - cols[0])
+
+    chin = width(-0.34, -0.26)
+    tip = width(-0.56, -0.48)
+    if chin < 90:
+        return False, f"chin goatee too thin {chin} px"
+    if tip < 20:
+        return False, f"goatee does not reach a tip (width {tip} at y -0.56..-0.48)"
+    ratio = tip / chin
+    return ratio < 0.55, f"goatee taper tip/chin {ratio:.3f} (< 0.55) tip {tip} chin {chin}"
+
+
+def check_goatee_silk(r):
+    """The hanging goatee is a light silver strand mass. Gray felt pile once read as a stuffed
+    pad hanging off the chin."""
+    g = GpuPuppet(dict(CFG, headphones=False, glasses=False, mustache=False, full_beard=False),
+                  p.S, p.PADT, p.OUT_H, p.MOUTH_OPEN, ss=1)
+    g.debug_view = 3
+    c3, a, _ = g.head(state())
+    g.debug_view = 0
+    col, _, _ = g.head(state())
+    ids = np.rint(c3[..., 2].astype(np.float32) / 16).astype(int)
+    y0 = int(p.PADT + (p.ANCHOR[1] - (-0.36)) * p.S)
+    y1 = int(p.PADT + (p.ANCHOR[1] - (-0.52)) * p.S)
+    if y0 > y1:
+        y0, y1 = y1, y0
+    beard = (a[y0:y1] > 0.999) & (ids[y0:y1] == M_BEARD)
+    n = int(beard.sum())
+    if n < 400:
+        return False, f"too little hanging goatee {n} (> 400)"
+    lit = float(col[y0:y1][beard].astype(np.float32).mean())
+    return lit > 148, f"hanging goatee lightness {lit:.0f} (> 148) n={n}"
+
+
+def check_hair_pepper(r):
+    """Default scalp hair is salt-and-pepper brown: gray mixed through the crown, not a solid
+    brown cap. Chroma is R−B on hair pixels (brown is high, gray is near 0)."""
+    g = GpuPuppet(dict(CFG, headphones=False, glasses=False), p.S, p.PADT, p.OUT_H, p.MOUTH_OPEN, ss=1)
+    g.debug_view = 3
+    c3, a, _ = g.head(state())
+    g.debug_view = 0
+    col, _, _ = g.head(state())
+    ids = np.rint(c3[..., 2].astype(np.float32) / 16).astype(int)
+
+    def chroma(y0w, y1w, x0w, x1w):
+        y0 = int(p.PADT + (p.ANCHOR[1] - y1w) * p.S)
+        y1 = int(p.PADT + (p.ANCHOR[1] - y0w) * p.S)
+        if y0 > y1:
+            y0, y1 = y1, y0
+        cx = p.S // 2
+        xa, xb = cx + int(x0w * p.S), cx + int(x1w * p.S)
+        if xa > xb:
+            xa, xb = xb, xa
+        hit = (a[y0:y1, xa:xb] > 0.999) & (ids[y0:y1, xa:xb] == M_HAIR)
+        n = int(hit.sum())
+        if n < 80:
+            return n, 0.0
+        px = col[y0:y1, xa:xb][hit].astype(np.float32)
+        return n, float((px[:, 2] - px[:, 0]).mean())
+
+    cn, cc = chroma(0.26, 0.34, -0.10, 0.10)
+    ln, lc = chroma(0.10, 0.20, -0.24, -0.16)
+    rn, rc = chroma(0.10, 0.20, 0.16, 0.24)
+    if cn < 200:
+        return False, f"crown hair empty ({cn} px)"
+    if min(ln, rn) < 80:
+        return False, f"side hair empty L {ln} R {rn}"
+    side = 0.5 * (lc + rc)
+    ok = cc < 37.0 and side < cc - 5.0
+    return ok, (f"crown chroma {cc:.1f} (< 37) n={cn}; "
+                f"side chroma L {lc:.1f} R {rc:.1f} (< crown-5)")
+
+
+def check_wizard_temples(r):
+    """Wizard long hair must show as felt tufts at the temples, beside the forehead and
+    just under the brim. A hard z-cut once shaved that band bald from the front."""
+    g = GpuPuppet(WIZ, p.S, p.PADT, p.OUT_H, p.MOUTH_OPEN, ss=1)
+    g.debug_view = 3
+    c, a, _ = g.head(state())
+    g.debug_view = 0
+    ids = np.rint(c[..., 2].astype(np.float32) / 16).astype(int)
+    # on-face temples: world y 0.08..0.22 (brim down to the eyes), |x| 0.12..0.20
+    # (wider |x| is the silhouette behind the head, which still counted after a z-cut
+    # shaved the actual tufts)
+    y0 = int(p.PADT + (p.ANCHOR[1] - 0.22) * p.S)
+    y1 = int(p.PADT + (p.ANCHOR[1] - 0.08) * p.S)
+    cx = p.S // 2
+    x0 = int(0.12 * p.S)
+    x1 = int(0.20 * p.S)
+
+    def hair(xa, xb):
+        return int(((ids[y0:y1, xa:xb] == M_HAIR) & (a[y0:y1, xa:xb] > 0.999)).sum())
+
+    left = hair(cx - x1, cx - x0)
+    right = hair(cx + x0, cx + x1)
+    worst = min(left, right)
+    return worst > 200, f"temple hair L {left} R {right} (> 200) rows {y0}:{y1}"
+
+
+def check_wizard_beard(r):
+    """The long beard must stay opaque when looking up. A thin noisy slab once punched a hole
+    through the lower beard. Measured as interior holes of the beard silhouette, not the
+    background beside the tapering tip."""
+    g = GpuPuppet(WIZ, p.S, p.PADT, p.OUT_H, p.MOUTH_OPEN, ss=1)
+    _, a, _ = g.head(state(pitch=-18))
+    y0 = int(p.OUT_H * 0.70)
+    roi = a[y0:]
+    solid = (roi > 0.5).astype(np.uint8)
+    cnts, _ = cv2.findContours(solid, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    filled = np.zeros_like(solid)
+    cv2.drawContours(filled, cnts, -1, 1, -1)
+    core = cv2.erode(filled, np.ones((7, 7), np.uint8)) > 0
+    holes = int(((roi < 0.5) & core).sum())
+    return holes < 80, f"beard interior holes looking up: {holes} (< 80)"
+
+
 def check_roll(r):
     """The torso tilts the same way as the head and keeps its collar point pinned (the neck base)."""
     w, h, ox, oy = 400, 300, 200, 100
@@ -618,11 +1001,22 @@ def main():
     for name, fn in (("holes", check_holes), ("strays", check_strays), ("smooth", check_smooth),
                      ("nose", check_nose), ("felt", check_felt), ("body", check_body), ("neck", check_neck), ("erase", check_erase),
                      ("plate", check_plate_mismatch), ("style", check_style),
-                     ("hairline", check_hairline), ("roll", check_roll), ("mouth", check_mouth),
+                     ("hairline", check_hairline), ("forehead", check_high_forehead),
+                     ("jowls", check_jowls), ("combover", check_combover),
+                     ("goatee", check_goatee_width), ("taper", check_goatee_taper),
+                     ("silk", check_goatee_silk), ("pepper", check_hair_pepper),
+                     ("brows", check_brows),
+                     ("roll", check_roll), ("mouth", check_mouth),
                      ("outline", check_outline), ("smile", check_smile),
                      ("female", check_female), ("female_mouth", check_female_mouth),
+                     ("female_crown", check_female_crown),
+                     ("female_bob", check_female_bob),
                      ("vulcan", check_vulcan), ("wizard_hat", check_wizard_hat),
-                     ("wizard", check_wizard), ("teeth", check_teeth),
+                     ("wizard", check_wizard), ("wizard_hat_hair", check_wizard_hat_hair),
+                     ("wizard_forehead", check_wizard_forehead),
+                     ("wizard_temples", check_wizard_temples),
+                     ("wizard_beard", check_wizard_beard),
+                     ("teeth", check_teeth),
                      ("timing", timing)):
         ok, msg = fn(r)
         ok_all &= ok

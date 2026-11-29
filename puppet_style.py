@@ -13,7 +13,7 @@ What is detected, and how (measured on the owner's frames, 2026-10-29):
     desaturated pixels in their regions. Colors are judged RELATIVE TO THE SUBJECT'S OWN SKIN (lightness
     ratio + chroma) so camera exposure cancels, then mapped to the nearest felt palette color.
 Not detected, on purpose: skin tone (measured lightness swung 81-139 with lighting; it would flip
-between tones) and head-hair coverage (the owner chose the full hairline with a widow's peak).
+between tones) and head-hair coverage (the owner chose a receding hairline; `--hairline` still overrides).
 """
 import json
 import os

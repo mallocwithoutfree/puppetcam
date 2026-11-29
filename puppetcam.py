@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """puppetcam: real-time felt-puppet face filter -> virtual camera (Teams/Zoom/etc).
 
-Block felt head, natural skin tone, glasses, goatee, heavy-lidded ping-pong eyes, headphones, shirt.
+Stuffed felt bag, natural skin tone, glasses, goatee, heavy-lidded ping-pong eyes, headphones, shirt.
 The puppet is a real 3-D model: raymarched signed-distance shapes on the GPU (puppet_gpu.py +
 puppet.wgsl), shaded as fleece (matte wrap light, grazing sheen, fiber noise, AO, soft shadows,
 fuzzy silhouette). This file does capture, tracking, erasing and compositing.
@@ -550,7 +550,7 @@ class Grabber(threading.Thread):
 
 def look(args, style):
     """Hair and facial hair: built-in defaults <- detected/saved style <- explicit command-line switches."""
-    hair, beard, brow = "salt", "gray", None
+    hair, beard, brow = "brown", "gray", "brown"
     goatee, mustache, full = True, False, False
     if style is not None:
         hair, beard, brow = style["hair"], style["beard"], style["brow"]
@@ -585,8 +585,8 @@ def main():
     ap.add_argument("--hair", choices=HAIR)
     ap.add_argument("--beard", choices=HAIR)
     ap.add_argument("--brows", choices=HAIR)
-    ap.add_argument("--hairline", choices=HAIRLINES, default="widow",
-                    help="widow's peak, straight, receding (bald front crown), bald (side/back fringe)")
+    ap.add_argument("--hairline", choices=HAIRLINES, default="receding",
+                    help="widow's peak, straight, receding (high forehead, comb-over, the default), bald (side/back fringe)")
     ap.add_argument("--forehead", type=float, default=0.0,
                     help="0..1: move the front hairline up and back (bigger forehead); ~0.35-0.5 keeps the peak visible")
     ap.add_argument("--no-beard", action="store_true", help="no goatee or full beard")
@@ -594,8 +594,9 @@ def main():
     ap.add_argument("--mustache", action="store_true")
     ap.add_argument("--no-mustache", action="store_true")
     ap.add_argument("--female", action="store_true",
-                    help="feminine puppet: long face-framing hair, eyelashes, lips, bust; narrower jaw, "
-                         "finer brows; no facial hair; headphones off (the cups clip the hair)")
+                    help="feminine puppet: a rounder head, brown felt bob, eyelashes, lips, bust; "
+                         "narrower jaw, finer brows; no glasses, no facial hair; headphones off "
+                         "(the cups clip the hair)")
     ap.add_argument("--vulcan", action="store_true",
                     help="pointed ears, upswept brows, and a straight bowl hairline; headphones off "
                          "(the cups cover the ears)")
@@ -607,14 +608,15 @@ def main():
     ap.add_argument("--no-glasses", action="store_true")
     ap.add_argument("--lid", type=float, default=0.35, help="resting upper-lid coverage 0..0.9")
     ap.add_argument("--scale", type=float, default=2.4, help="puppet size vs face height")
-    ap.add_argument("--shoulders", type=float, default=0.80, help="shoulder width (1.0 = old wide body)")
+    ap.add_argument("--shoulders", type=float, default=0.65, help="shoulder width (1.0 = old wide body)")
     ap.add_argument("--neck", type=float, default=0.45, help="collar distance below the head center")
-    ap.add_argument("--body-size", type=float, default=1.25, help="body size relative to the head")
+    ap.add_argument("--body-size", type=float, default=0.85, help="body size relative to the head")
     ap.add_argument("--no-headphones", action="store_true")
     ap.add_argument("--no-erase", action="store_true", help="don't remove you from the video")
     ap.add_argument("--lift", type=float, default=0.15, help="raise puppet, fraction of face height")
     ap.add_argument("--pez", type=float, default=None,
-                    help="head squareness 0 (oval) .. 1 (Pez block); default 1, but --wizard-hat rounds it")
+                    help="head squareness 0 (oval) .. 1 (Pez block); default 0.35 (stuffed bag); "
+                         "--female and --wizard-hat round it further unless given")
     ap.add_argument("--mouth-gain", type=float, default=2.2, help="how wide the mouth opens per jaw movement")
     ap.add_argument("--brow-gain", type=float, default=1.8, help="eyebrow expressiveness")
     ap.add_argument("--long", type=float, default=1.0, help="head elongation 0 (round) .. 1.2 (long)")
@@ -652,28 +654,34 @@ def main():
             print(f"style ({args.style}): {puppet_style.summary(style)}")
     cfg = {"skin": SKIN[args.skin], "glasses": not args.no_glasses,
            "long": float(np.clip(args.long, 0, 1.2)), "shirt": SHIRT[args.shirt],
-           "pez": float(np.clip(1.0 if args.pez is None else args.pez, 0, 1)),
+           "pez": float(np.clip(0.35 if args.pez is None else args.pez, 0, 1)),
            "shoulders": float(np.clip(args.shoulders, 0.5, 1.2)),
            "headphones": not args.no_headphones, "hairline": args.hairline,
            "forehead": float(np.clip(args.forehead, 0, 1)), "teeth": args.teeth}
     cfg.update(look(args, style))
     if args.female:
         # a preset bundle of feminine cues; each underlying switch can still be overridden alongside it
-        if args.hairline == "widow":
-            cfg["hairline"] = "straight"            # the widow's peak reads as the default male hairline
+        if args.hairline in ("widow", "receding"):
+            cfg["hairline"] = "straight"            # a bob needs a full front, not the default receding male line
         cfg.update(female=True, long_hair=True, lashes=True, lips=True, bust=not args.no_body,
-                   headphones=False, beard_on=False, mustache=False, full_beard=False)
+                   headphones=False, glasses=False, beard_on=False, mustache=False, full_beard=False)
+        if args.pez is None:
+            cfg["pez"] = 0.3                        # a rounder head, not the square Pez block
+        if not args.hair:
+            cfg["hair"] = HAIR["brown"]
+        if not args.brows:
+            cfg["brow"] = HAIR["brown"]
     if args.vulcan:
         # ears + upswept brows + a blunt bowl fringe; headphone cups would hide the ears
-        if args.hairline == "widow":
+        if args.hairline in ("widow", "receding"):
             cfg["hairline"] = "straight"
         cfg.update(vulcan=True, headphones=False)
     if args.wizard_hat:
-        # a wizard: the hat plus long grey hair and a long grey beard (Gandalf). Colours and facial hair
+        # a wizard: the hat plus long grey hair and a long grey beard. Colours and facial hair
         # stay overridable; the hat brim and the hair clip the headphones, so those come off
-        cfg.update(wizard_hat=True, long_hair=True, long_beard=True, headphones=False)
-        if args.hairline == "widow":
-            cfg["hairline"] = "straight"                   # hair flows back under the hat, no peak
+        cfg.update(wizard_hat=True, long_hair=True, long_beard=True, headphones=False, glasses=False)
+        if args.hairline in ("widow", "receding"):
+            cfg["hairline"] = "straight"                   # hair flows back under the hat, a full front
         if args.pez is None:
             cfg["pez"] = 0.3                               # a rounder head/jaw, not the square Pez block
         if args.no_beard:
