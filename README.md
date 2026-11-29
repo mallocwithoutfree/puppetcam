@@ -166,7 +166,7 @@ silently set to the nearest limit.
 | `--hair` | auto, else `salt` | `gray`, `salt`, `white`, `brown`, `black` | Head-hair colour. |
 | `--beard` | auto, else `gray` | same as `--hair` | Beard and mustache colour. |
 | `--brows` | auto, else beard colour | same as `--hair` | Eyebrow colour. |
-| `--hairline` | `widow` | `widow`, `straight`, `receding`, `bald` | Front hairline. `widow` is a widow's peak, `straight` a square front, `receding` a bald front crown, `bald` a fringe at the sides and back only. |
+| `--hairline` | `receding` | `widow`, `straight`, `receding`, `bald` | Front hairline. `receding` is a bald front crown (the default), `widow` a widow's peak, `straight` a square front, `bald` a fringe at the sides and back only. |
 | `--forehead` | `0.0` | `0`–`1` (clamped) | Moves the front hairline up and back for a bigger forehead. `0.35`–`0.5` keeps the widow's peak visible. Has no effect with `bald`. |
 | `--mustache` | auto | flag | Add a mustache. |
 | `--no-mustache` | auto | flag | Remove the mustache. Wins over `--mustache`. |
@@ -192,7 +192,7 @@ current look and says so.
 | Switch | Default | Values | Description |
 |---|---|---|---|
 | `--scale` | `2.4` | > 0 | Puppet head size relative to your face. |
-| `--pez` | `1.0` | `0`–`1` (clamped) | Head squareness: `0` oval, `1` block. `--female` and `--wizard-hat` round it to `0.3` by default (pass `--pez` to override). |
+| `--pez` | `0.35` | `0`–`1` (clamped) | Head squareness: `0` oval, `1` block. Default is a stuffed bag. `--female` and `--wizard-hat` round it to `0.3` by default (pass `--pez` to override). |
 | `--long` | `1.0` | `0`–`1.2` (clamped) | Head length: `0` round, `1.2` long. |
 | `--lift` | `0.15` | fraction of face height | Raises the puppet above your face position. |
 

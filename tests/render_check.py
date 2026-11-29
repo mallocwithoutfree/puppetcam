@@ -16,6 +16,8 @@ Checks (each one exists because the bug it guards against actually shipped once)
               (a tilted monitor webcam once pasted a shifted room into the silhouette)
   style     - auto-style facial-hair and color decisions; command-line switches override them
   hairline  - --hairline types differ as named (widow/straight > receding > bald)
+  forehead  - default (receding) look: the band above the brows is skin, not a hair helmet
+  goatee    - default goatee covers the chin (a paintbrush once hung off a point)
   roll      - the torso tilts the same way as the head, pinned at the base of the neck
   outline   - turned, open mouth: the mouth ends inside the cheek (the hinge once split the sides)
   smile     - smiling turns the mouth up (open or closed), frowning turns it down
@@ -51,9 +53,9 @@ import puppet_gpu as pg
 from puppet_gpu import GpuPuppet
 
 CFG = {"skin": p.SKIN["medium"], "hair": p.HAIR["salt"], "beard": p.HAIR["gray"], "beard_on": True,
-       "glasses": True, "long": 1.0, "shirt": p.SHIRT["blue"], "pez": 1.0, "shoulders": 0.8,
+       "glasses": True, "long": 1.0, "shirt": p.SHIRT["blue"], "pez": 0.35, "shoulders": 0.8,
        "headphones": True, "mustache": False, "full_beard": False, "brow": p.HAIR["gray"],
-       "hairline": "widow", "forehead": 0.0}
+       "hairline": "receding", "forehead": 0.0}
 
 # the --female preset: long face-framing hair, eyelashes, lips, bust; no facial hair / headphones
 FEM = dict(CFG, headphones=False, glasses=False, hairline="straight", beard_on=False,
@@ -254,10 +256,12 @@ def check_hairline(r):
         top = (np.abs(c.astype(np.int16) - hair).max(-1) < 70) & (a > 0.9)
         counts[hl] = int(top[: c.shape[0] // 2].sum())
     ok = counts["bald"] < counts["receding"] < min(counts["widow"], counts["straight"])
-    # --forehead moves the hairline back: strictly less hair as it grows
+    # --forehead moves the hairline back: strictly less hair as it grows.
+    # Pin widow: receding (the default) already has a bald front, so the steps would flatten.
     fh = []
     for fo in (0.0, 0.5, 1.0):
-        g = renderer(dict(CFG, forehead=fo, hair=p.HAIR["white"], headphones=False, glasses=False))
+        g = renderer(dict(CFG, hairline="widow", forehead=fo, hair=p.HAIR["white"],
+                              headphones=False, glasses=False))
         c, a, _ = g.head(state())
         top = (np.abs(c.astype(np.int16) - hair).max(-1) < 70) & (a > 0.9)
         fh.append(int(top[: c.shape[0] // 2].sum()))
@@ -561,15 +565,16 @@ def check_wizard_hat_hair(r):
 
 
 def check_wizard_forehead(r):
-    """The band between the hat brim and the brows must be skin. A low wide cone once wrapped the
-    forehead in gray hat felt (and the long-hair crown sat on it as bangs). Centre strip, front view
-    and looking up: the pose that made the gray forehead obvious."""
+    """The band between the hat brim and the brows must not be hat or hair. A low wide cone once
+    wrapped the forehead in gray hat felt (and the long-hair crown sat on it as bangs). Centre
+    strip, front view and looking up: the pose that made the gray forehead obvious. Brows, lids
+    and eyes in this band are the face; they are not the bug."""
     g = GpuPuppet(WIZ, p.S, p.PADT, p.OUT_H, p.MOUTH_OPEN, ss=1)
     # world y 0.12..0.20 is above the eyes (0.07) and below a brim that sits around 0.28
     y0 = int(p.PADT + (p.ANCHOR[1] - 0.20) * p.S)
     y1 = int(p.PADT + (p.ANCHOR[1] - 0.12) * p.S)
     x0, x1 = p.S // 2 - 28, p.S // 2 + 28
-    worst_skin = 1.0
+    worst = 0.0
     worst_note = ""
     for pitch in (0, -18):
         g.debug_view = 3
@@ -580,14 +585,54 @@ def check_wizard_forehead(r):
         n = int(solid.sum())
         if n < 80:
             return False, f"forehead strip empty at pitch {pitch} ({n} px)"
-        skin = int(((ids[y0:y1, x0:x1] == M_SKIN) & solid).sum())
         hair = int(((ids[y0:y1, x0:x1] == M_HAIR) & solid).sum())
         hat = int(((ids[y0:y1, x0:x1] == M_SHIRT) & solid).sum())
-        share = skin / n
-        if share < worst_skin:
-            worst_skin = share
-            worst_note = f"pitch {pitch}: skin {skin} hair {hair} hat {hat} / {n}"
-    return worst_skin > 0.55, f"forehead skin share {worst_skin:.2f} (> 0.55) {worst_note}"
+        share = (hair + hat) / n
+        if share > worst:
+            worst = share
+            worst_note = f"pitch {pitch}: hair {hair} hat {hat} / {n}"
+    return worst < 0.20, f"forehead hat+hair share {worst:.2f} (< 0.20) {worst_note}"
+
+
+def check_high_forehead(r):
+    """The default head is a stuffed bag with a high forehead: the band above the brows is skin,
+    not a hair helmet. Widow-peak hair once covered this band on the standard look."""
+    g = GpuPuppet(dict(CFG, headphones=False, glasses=False), p.S, p.PADT, p.OUT_H, p.MOUTH_OPEN, ss=1)
+    g.debug_view = 3
+    c, a, _ = g.head(state())
+    g.debug_view = 0
+    ids = np.rint(c[..., 2].astype(np.float32) / 16).astype(int)
+    # world y 0.16..0.24: above the brows (~0.15), across the forehead
+    y0 = int(p.PADT + (p.ANCHOR[1] - 0.24) * p.S)
+    y1 = int(p.PADT + (p.ANCHOR[1] - 0.16) * p.S)
+    x0, x1 = p.S // 2 - 40, p.S // 2 + 40
+    solid = a[y0:y1, x0:x1] > 0.999
+    n = int(solid.sum())
+    if n < 200:
+        return False, f"forehead strip empty ({n} px)"
+    skin = int(((ids[y0:y1, x0:x1] == M_SKIN) & solid).sum())
+    hair = int(((ids[y0:y1, x0:x1] == M_HAIR) & solid).sum())
+    share = skin / n
+    return share > 0.55, f"forehead skin share {share:.2f} (> 0.55) skin {skin} hair {hair} / {n}"
+
+
+def check_goatee_width(r):
+    """The goatee is a sewn-on felt pad covering the chin, not a thin paintbrush hanging off a point."""
+    g = GpuPuppet(dict(CFG, headphones=False, glasses=False, mustache=False, full_beard=False),
+                  p.S, p.PADT, p.OUT_H, p.MOUTH_OPEN, ss=1)
+    g.debug_view = 3
+    c, a, _ = g.head(state())
+    g.debug_view = 0
+    ids = np.rint(c[..., 2].astype(np.float32) / 16).astype(int)
+    # world y -0.34..-0.26: the chin. Image-row grows downward, so -0.26 (higher) is y0.
+    y0 = int(p.PADT + (p.ANCHOR[1] - (-0.26)) * p.S)
+    y1 = int(p.PADT + (p.ANCHOR[1] - (-0.34)) * p.S)
+    band = (a[y0:y1] > 0.999) & (ids[y0:y1] == M_BEARD)
+    if not band.any():
+        return False, "no goatee at the chin"
+    cols = np.nonzero(band.any(0))[0]
+    span = int(cols[-1] - cols[0])
+    return span > 90, f"goatee width at chin {span} px (> 90)"
 
 
 def check_wizard_temples(r):
@@ -738,7 +783,8 @@ def main():
     for name, fn in (("holes", check_holes), ("strays", check_strays), ("smooth", check_smooth),
                      ("nose", check_nose), ("felt", check_felt), ("body", check_body), ("neck", check_neck), ("erase", check_erase),
                      ("plate", check_plate_mismatch), ("style", check_style),
-                     ("hairline", check_hairline), ("roll", check_roll), ("mouth", check_mouth),
+                     ("hairline", check_hairline), ("forehead", check_high_forehead),
+                     ("goatee", check_goatee_width), ("roll", check_roll), ("mouth", check_mouth),
                      ("outline", check_outline), ("smile", check_smile),
                      ("female", check_female), ("female_mouth", check_female_mouth),
                      ("female_crown", check_female_crown),

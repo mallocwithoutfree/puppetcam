@@ -66,7 +66,7 @@ const SMILE_UP = 2.4;  // smile (corners = +1) turns the curve from DROOP to -1.
 const FROWN_DOWN = 0.5; // frown (corners = -1) deepens it to 1.5 * DROOP
 const SMILE_LIFT_CUT = 0.45; // smiling, the upper head lifts 45 % less (must match puppet_gpu.py)
 const SMILE_JAW = 1.2;  // ...and the jaw drops 2.2x as far
-const EYE_R = 0.062;
+const EYE_R = 0.066;
 const EYE_C = vec3f(0.082, 0.07, 0.195);
 
 // ------------------------------------------------------------------ helpers
@@ -191,16 +191,16 @@ fn hairAmt(q: vec3f) -> f32 {
         // square-ish full front; a touch lower for the --vulcan bowl fringe
         front_hl = 0.245 - 1.1 * q.x * q.x - 0.03 * g_vulcan;
     } else {
-        // receded at the temples (bald and receding)
-        front_hl = 0.22 - 1.6 * q.x * q.x;
+        // receded at the temples (bald and receding): high forehead, hair stays on the sides
+        front_hl = 0.26 - 1.4 * q.x * q.x;
     }
     // --forehead moves the front hairline up and back over the crown (bigger forehead)
     front_hl += 0.16 * g_forehead;
     var hair = smoothstep(-0.008, 0.008, q.y - mix(-0.14, front_hl, front));
     if (g_hairline > 1.5 && g_hairline < 2.5) {
-        // receding: bald dome over the forehead and front crown
-        let e = (q.x / 0.16) * (q.x / 0.16) + ((q.z - 0.19) / 0.16) * ((q.z - 0.19) / 0.16);
-        hair *= 1.0 - (1.0 - smoothstep(0.8, 1.05, e)) * smoothstep(0.0, 0.08, q.y);
+        // receding: bald dome over the forehead and front crown, hair remains at the upper sides
+        let e = (q.x / 0.14) * (q.x / 0.14) + ((q.z - 0.18) / 0.15) * ((q.z - 0.18) / 0.15);
+        hair *= 1.0 - (1.0 - smoothstep(0.85, 1.2, e)) * smoothstep(0.02, 0.12, q.y);
     }
     if (g_hairline > 2.5) {
         // bald: a horseshoe fringe round the sides and back, nothing on top
@@ -227,9 +227,10 @@ fn skull(q: vec3f) -> vec2f {
     // yaw 30° once ran the cut face to the silhouette when they were scaled down.
     let jw = 1.0 - 0.85 * g_female - 0.70 * g_hat;
     d = smin(d, sdEllipsoid(ax - vec3f(0.165 - 0.03 * g_female, -0.27, 0.11), vec3f(0.1, 0.12, 0.09) * vec3f(jw, 1.0 - 0.5 * g_female, jw)), 0.06);
-    // nose: a felt bulb sitting on the bag; smaller and narrower when female
-    d = smin(d, sdEllipsoid(q - vec3f(0.0, -0.025, 0.24), vec3f(0.08, 0.09, 0.085) * vec3f(1.0 - 0.45 * g_female, 1.0 - 0.25 * g_female, 1.0 - 0.42 * g_female)), 0.022);
-    d = max(d, -sdSphere(ax - vec3f(0.032, -0.1, 0.275), 0.015));
+    // nose: a sewn-on felt tube sitting on the bag; tip stays at z=0.325 (NOSE in puppet_gpu.py)
+    let nr = 0.055 * (1.0 - 0.40 * g_female);
+    d = smin(d, sdCapsule(q, vec3f(0.0, -0.018, 0.205), vec3f(0.0, -0.032, 0.325 - nr), nr), 0.02);
+    d = max(d, -sdSphere(ax - vec3f(0.020, -0.055, 0.28), 0.011));
     let h = hairAmt(q) * (1.0 - g_hat * smoothstep(0.12, 0.20, q.y));
     if (h > 0.0) {
         d -= h * (0.016 + 0.010 * vnoise(q * vec3f(55.0, 14.0, 55.0)));
@@ -275,24 +276,14 @@ fn beardAmt(q: vec3f) -> f32 {
 
 // brow line ends for the +x side (mirrored): brow-up raises it, brow-down pulls the inner end down
 fn browInner() -> vec3f {
-    return vec3f(0.03, 0.15 + 0.03 * g_brow.x - 0.035 * g_brow.y + 0.018 * g_female, 0.232);
+    return vec3f(0.03, 0.168 + 0.03 * g_brow.x - 0.035 * g_brow.y + 0.018 * g_female, 0.232);
 }
 
 fn browOuter() -> vec3f {
     // female: raised and arched (higher at the outer end); vulcan: outer tail swept up
-    return vec3f(0.15, 0.158 + 0.03 * g_brow.x + 0.055 * g_vulcan + 0.04 * g_female, 0.2);
+    return vec3f(0.15, 0.176 + 0.03 * g_brow.x + 0.055 * g_vulcan + 0.04 * g_female, 0.2);
 }
 
-// hair growth direction along the brow (t: 0 inner .. 1 outer): out and up at the inner end,
-// drooping over the eye at the outer end. Shared by the geometry and the strand shading.
-// --vulcan sweeps the outer end up instead of down (the angled Vulcan brow)
-fn browFlow(t: f32) -> vec3f {
-    let outer = mix(-0.45, 0.65, g_vulcan);
-    return normalize(vec3f(1.0, mix(0.6, outer, t), mix(0.3, 0.1, t)));
-}
-
-// bushy brow as clumps of hair: each clump a tapered, slightly curved lock from the brow line.
-// Distance for one side (ax = |x| local point); a bounding ellipsoid skips the loop when far away
 // tapered capsule: radius ra at a, rb at b
 fn sdTaper(p: vec3f, a: vec3f, b: vec3f, ra: f32, rb: f32) -> f32 {
     let pa = p - a;
@@ -301,54 +292,18 @@ fn sdTaper(p: vec3f, a: vec3f, b: vec3f, ra: f32, rb: f32) -> f32 {
     return length(pa - ba * h) - mix(ra, rb, h);
 }
 
-const BROW_LOCKS = 24;
-
-// distance to brow lock i; locks are spread along the brow line, each a two-segment curve that
-// thins to a hair-fine tip
-fn browLock(ax: vec3f, i: i32) -> f32 {
+// sewn-on felt brow: a folded strip along the brow line (not hair locks).
+// brow-up/down and --vulcan/--female move the ends via browInner/browOuter.
+fn browFelt(ax: vec3f) -> f32 {
     let a = browInner();
     let b = browOuter();
-    let h = hash3(vec3f(f32(i) * 1.37, 2.1, 0.7));
-    let h2 = hash3(vec3f(f32(i) * 0.91, 5.3, 1.9));
-    let t = clamp((f32(i) + (h2 - 0.5) * 1.6) / f32(BROW_LOCKS - 1), 0.0, 1.0);
-    let root = mix(a, b, t) + vec3f(0.0, (h - 0.5) * 0.02, (h2 - 0.5) * 0.008);
-    let dir = normalize(browFlow(t) + vec3f(0.0, (h - 0.5) * 0.5, (h2 - 0.5) * 0.2));
-    let len = mix(0.045, 0.09, t) * (0.7 + 0.6 * h2) * (1.0 - 0.25 * g_female);   // shorter when female
-    let mid = root + dir * len * 0.5 + vec3f(0.0, 0.008, 0.004);
-    let tip = root + dir * len + vec3f(0.0, -0.016 * t - 0.006 * h, 0.0);
-    let fw = 1.0 - 0.6 * g_female;                    // finer (thinner) brow hairs when female
-    return min(sdTaper(ax, root, mid, 0.0075 * fw, 0.0045 * fw), sdTaper(ax, mid, tip, 0.0045 * fw, 0.0012 * fw));
-}
-
-// bushy brow as many fine locks. Distance for one side (ax = |x| local point); a bounding
-// ellipsoid skips the loop when far away
-fn browStrands(ax: vec3f) -> f32 {
-    let c = 0.5 * (browInner() + browOuter()) + vec3f(0.03, 0.0, 0.0);
-    let bound = sdEllipsoid(ax - c, vec3f(0.135, 0.08, 0.07));
-    if (bound > 0.02) {
-        return bound;
-    }
-    var d = 1e3;
-    for (var i = 0; i < BROW_LOCKS; i++) {
-        d = min(d, browLock(ax, i));
-    }
+    let fw = 1.0 - 0.45 * g_female;
+    var d = sdTaper(ax, a, b, 0.016 * fw, 0.012 * fw);
+    let a2 = a + vec3f(0.0, 0.009 * fw, -0.005);
+    let b2 = b + vec3f(0.0, 0.006 * fw, -0.003);
+    d = smin(d, sdTaper(ax, a2, b2, 0.011 * fw, 0.008 * fw), 0.007);
+    d -= 0.003 * vnoise(ax * vec3f(22.0, 55.0, 22.0));
     return d;
-}
-
-// which lock is nearest (for per-lock color) and how far along it we are (0 root .. 1 tip, approx)
-fn browLockAt(ax: vec3f) -> vec2f {
-    var best = 1e3;
-    var idx = 0;
-    for (var i = 0; i < BROW_LOCKS; i++) {
-        let d = browLock(ax, i);
-        if (d < best) {
-            best = d;
-            idx = i;
-        }
-    }
-    let a = browInner();
-    let t = clamp((ax.x - mix(a.x, browOuter().x, f32(idx) / f32(BROW_LOCKS - 1))) / 0.08, 0.0, 1.0);
-    return vec2f(f32(idx), t);
 }
 
 // long face-framing hair: volume down each side of the face plus crown/back, carved back off the
@@ -465,7 +420,7 @@ fn upperParts(q: vec3f) -> vec2f {
     let edge = EYE_C.y + (1.0 - 2.0 * g_lid) * EYE_R;
     let shell = abs(sdSphere(ax - EYE_C, EYE_R + 0.004)) - 0.0035;
     r = U(r, vec2f(max(shell, edge - q.y), M_LID));
-    r = U(r, vec2f(browStrands(ax), M_BROW));
+    r = U(r, vec2f(browFelt(ax), M_BROW));
     if (g_mustache > 0.5) {
         // mustache: two drooping lobes under the nose
         var mu = smin(sdCapsule(ax, vec3f(0.008, -0.122, 0.262), vec3f(0.112, -0.162, 0.205), 0.028),
@@ -475,11 +430,11 @@ fn upperParts(q: vec3f) -> vec2f {
     }
     if (g_glasses > 0.5) {
         let lc = ax - vec3f(0.086, 0.07, 0.285);
-        let ring = abs(sdRoundRect(lc.xy, vec2f(0.068, 0.047), 0.016)) - 0.0075;
-        let w = vec2f(ring, abs(lc.z) - 0.0065);
+        let ring = abs(sdRoundRect(lc.xy, vec2f(0.070, 0.048), 0.008)) - 0.0045;
+        let w = vec2f(ring, abs(lc.z) - 0.0045);
         var gl = min(max(w.x, w.y), 0.0) + length(max(w, vec2f(0.0)));
-        gl = min(gl, sdCapsule(ax, vec3f(0.0, 0.088, 0.29), vec3f(0.02, 0.088, 0.287), 0.0065));
-        gl = min(gl, sdCapsule(ax, vec3f(0.152, 0.082, 0.284), vec3f(0.262, 0.085, 0.04), 0.0062));
+        gl = min(gl, sdCapsule(ax, vec3f(0.0, 0.088, 0.29), vec3f(0.02, 0.088, 0.287), 0.0045));
+        gl = min(gl, sdCapsule(ax, vec3f(0.152, 0.082, 0.284), vec3f(0.262, 0.085, 0.04), 0.0042));
         r = U(r, vec2f(gl, M_GLASS));
     }
     if (g_phones > 0.5) {
@@ -513,13 +468,14 @@ fn lowerParts(q: vec3f) -> vec2f {
         r = vec2f(longBeard(q), M_BEARD);
     }
     if (g_beard > 0.5) {
-        var c = q - vec3f(0.0, -0.36, 0.172);
-        let t = clamp((-0.25 - q.y) / 0.32, 0.0, 1.0);
-        let k = 1.0 - 0.7 * t;                      // tapers to a point
+        var c = q - vec3f(0.0, -0.36, 0.155);
+        let t = clamp((-0.22 - q.y) / 0.32, 0.0, 1.0);
+        let k = 1.0 - 0.28 * t;                  // mild taper: a rounded mass covering the chin
         c.x = c.x / k;
-        var gt = sdEllipsoid(c, vec3f(0.078, 0.195, 0.056)) * k;
-        gt = smin(gt, sdEllipsoid(q - vec3f(0.0, -0.215, 0.215), vec3f(0.03, 0.03, 0.02)), 0.02);
-        gt -= 0.009 * vnoise(q * vec3f(85.0, 9.0, 85.0));
+        var gt = sdEllipsoid(c, vec3f(0.135, 0.16, 0.075)) * k;
+        // chin pad: covers the chin like sewn-on felt
+        gt = smin(gt, sdEllipsoid(q - vec3f(0.0, -0.29, 0.17), vec3f(0.13, 0.08, 0.07)), 0.05);
+        gt -= 0.012 * vnoise(q * vec3f(70.0, 8.0, 70.0));
         r = U(r, vec2f(gt, M_BEARD));            // union (a long beard may already be set)
     }
     // tongue sunk into the jaw floor, well back from the lip (it read as a disk lolling out when seen
@@ -549,7 +505,12 @@ fn headMap(pw: vec3f) -> vec2f {
     // the skull itself has a SOFT hinge: close to the hinge line, the rotation fades out toward the sides
     // of the head, so only the mouth opens. A rigid split opened the sides too: a dark seam running from
     // the mouth corner to the outline, and a notch where the jaw and upper outlines no longer met
-    let side = smoothstep(0.04, 0.24, abs(q.x)) * (1.0 - smoothstep(0.0, 0.28, abs(q.y - HINGE.y)));
+    // fade must finish inside the outline. A block head (pez=1) has jaw ~0.27 so 0.24 is safe;
+    // a stuffed bag (low pez) is narrower there, so the fade ends earlier.
+    // y-falloff starts at 0.08 so rows on the hinge (the open mouth) get the full x-fade; starting
+    // at 0 left ~10 % rotation on the round cheek and the cut punched through as a 3 px seam.
+    let fade = mix(0.16, 0.24, g_pez);
+    let side = smoothstep(0.04, fade, abs(q.x)) * (1.0 - smoothstep(0.08, 0.30, abs(q.y - HINGE.y)));
     let w = 1.0 - side;
     let qsu = HINGE + rotX(q - HINGE, upA * w);
     let qsl = HINGE + rotX(q - HINGE, -jawA * w);
@@ -722,27 +683,7 @@ fn shade(p: vec3f, rd: vec3f, mat: f32) -> vec3f {
         q = rotY(p, -g_yaw) * 0.6;
     }
     var alb = albedo(mat);
-    let felt = isFelt(mat) && mat != M_BROW;          // brows are real-looking hair, not fleece
-    var hairT = vec3f(0.0);
-    if (mat == M_BROW) {
-        // hair strands: fine light/dark striations across the growth direction, long along it
-        let qu = HINGE + rotX(q - HINGE, UP_ANG * g_mouth * smileUpper());   // brows ride the upper head
-        let side = select(-1.0, 1.0, qu.x > 0.0);
-        let a = browInner();
-        let t = clamp((abs(qu.x) - a.x) / (browOuter().x - a.x), 0.0, 1.0);
-        var T = browFlow(t);
-        T.x *= side;
-        let across = normalize(cross(T, vec3f(0.0, 0.0, 1.0)));
-        let s = dot(qu, across) * 520.0;
-        let along = dot(qu, T) * 40.0;
-        let st = vnoise(vec3f(s, along, 0.5)) * 0.7 + vnoise(vec3f(s * 2.1, along * 1.5, 4.0)) * 0.3;
-        // each lock its own shade of gray/white; darker at the root, lighter toward the tip
-        let lk = browLockAt(vec3f(abs(qu.x), qu.y, qu.z));
-        let tone = 0.75 + 0.45 * hash3(vec3f(lk.x * 3.1, 0.3, 7.7));
-        alb *= (0.5 + 0.75 * st) * tone * mix(0.6, 1.15, lk.y);
-        // world-space strand tangent for the sheen: undo the hinge, then pitch and yaw
-        hairT = rotY(rotX(rotX(T, -UP_ANG * g_mouth * smileUpper()), g_pitch), g_yaw);
-    }
+    let felt = isFelt(mat);                            // brows are sewn felt strips, same pile as the bag
     if (felt) {
         // fleece: fine pile + coarse mottle in color, fiber bumps in the normal
         let fq = q * 150.0;
@@ -792,11 +733,7 @@ fn shade(p: vec3f, rd: vec3f, mat: f32) -> vec3f {
     var col = alb * (0.88 * diff * mix(0.35, 1.0, sh) * vec3f(1.0, 0.97, 0.92) +
                      0.3 * ao * sky * vec3f(0.85, 0.9, 1.0) + 0.05 * ao);
     let ndv = max(dot(n, v), 0.0);
-    if (mat == M_BROW) {
-        // Kajiya-Kay: hair shines in a band across the strands, not in a spot
-        let th = dot(hairT, normalize(L + v));
-        col += 0.22 * pow(sqrt(max(1.0 - th * th, 0.0)), 70.0) * sh * (alb + vec3f(0.25));
-    } else if (felt) {
+    if (felt) {
         // velvet sheen: fibers catch light at grazing angles; no mirror highlight
         col += pow(1.0 - ndv, 2.5) * 0.4 * (alb * 0.7 + vec3f(0.05)) * ao;
     } else {
