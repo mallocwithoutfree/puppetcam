@@ -31,6 +31,7 @@ Checks (each one exists because the bug it guards against actually shipped once)
   female    - --female adds its four markers (long hair, lashes, lips, bust) and they vanish when switched off
   female_mouth - with lips on, the open mouth is still a cavity (the raised lips must not fill the gap)
   female_crown - looking up, the bob covers the crown (the face carve once cut a centre part)
+  female_bob - female hair is a pancake bob, not a spherical balloon (a 0.31 crown ellipsoid once read as a 'fro)
   wizard_hat_hair - long hair must not poke through the wizard hat (crown volume once stuck through the brim)
   wizard_forehead - the band between brim and brows is skin, not hat or hair (a low cone once painted a gray forehead)
   wizard_temples  - felt hair tufts at the temples from the front (a z-cut once shaved them bald)
@@ -423,6 +424,41 @@ def check_female_crown(r):
     hair = int(((ids[y0:y1, x0:x1] == M_HAIR) & solid).sum())
     share = hair / n
     return share > 0.85, f"crown hair share looking up {share:.2f} (> 0.85) {hair}/{n}"
+
+
+def check_female_bob(r):
+    """The female bob is a pancake, not a spherical balloon. A 0.31-radius crown ellipsoid
+    once wrapped the whole upper head as a 'fro (dome drop 0.070 at |x|=0.20). The sides
+    still hang to the jaw so it is a bob, not a skullcap."""
+    g = GpuPuppet(FEM, p.S, p.PADT, p.OUT_H, p.MOUTH_OPEN, ss=1)
+    g.debug_view = 3
+    c, a, _ = g.head(state())
+    g.debug_view = 0
+    ids = np.rint(c[..., 2].astype(np.float32) / 16).astype(int)
+    hair = (a > 0.999) & (ids == M_HAIR)
+    cx = p.S // 2
+    top_row = np.argmax(hair, axis=0)
+    has = hair.any(0)
+
+    def top_y(xw):
+        x = cx + int(round(xw * p.S))
+        if x < 0 or x >= p.S or not has[x]:
+            return None
+        return p.ANCHOR[1] - (top_row[x] - p.PADT) / p.S
+
+    y0 = top_y(0.0)
+    y_l, y_r = top_y(-0.20), top_y(0.20)
+    if y0 is None or y_l is None or y_r is None:
+        return False, f"crown silhouette missing at |x|=0.20 (y0={y0} yl={y_l} yr={y_r})"
+    drop = max(y0 - y_l, y0 - y_r)
+    # jaw-length hair: world y −0.16..−0.08 so the sides still hang (a skullcap has none)
+    yj0 = int(p.PADT + (p.ANCHOR[1] - (-0.08)) * p.S)
+    yj1 = int(p.PADT + (p.ANCHOR[1] - (-0.16)) * p.S)
+    if yj0 > yj1:
+        yj0, yj1 = yj1, yj0
+    jaw = int(hair[yj0:yj1].sum())
+    ok = drop < 0.040 and jaw > 2000
+    return ok, f"bob dome drop {drop:.3f} (< 0.040) jaw hair {jaw} (> 2000)"
 
 
 M_SKIN, M_BEARD, M_BROW, M_SHIRT = 0, 2, 10, 11       # puppet.wgsl material ids
@@ -974,6 +1010,7 @@ def main():
                      ("outline", check_outline), ("smile", check_smile),
                      ("female", check_female), ("female_mouth", check_female_mouth),
                      ("female_crown", check_female_crown),
+                     ("female_bob", check_female_bob),
                      ("vulcan", check_vulcan), ("wizard_hat", check_wizard_hat),
                      ("wizard", check_wizard), ("wizard_hat_hair", check_wizard_hat_hair),
                      ("wizard_forehead", check_wizard_forehead),

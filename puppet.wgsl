@@ -341,27 +341,40 @@ fn browFelt(ax: vec3f) -> f32 {
 
 // long face-framing hair: volume down each side of the face plus crown/back, carved back off the
 // frontal face so the eyes and nose stay clear. Rides the upper head.
-// --female: a thicker felt bob (not thin hanging curtains). --wizard-hat: shorter, framing only
-// to the jaw, plus felt tufts at the temples under the brim; the crown stays under the hat.
+// --female: a pancake felt bob (flat crown, hanging sides) — a 0.31-radius crown ellipsoid
+// once wrapped the whole upper head as a 'fro. --wizard-hat: shorter, framing only to the jaw,
+// plus felt tufts at the temples under the brim; the crown stays under the hat.
 fn longHair(q: vec3f) -> f32 {
     let ax = vec3f(abs(q.x), q.y, q.z);
-    let t = clamp((0.14 - ax.y) / 0.78, 0.0, 1.0);         // 0 at the temple .. 1 at the tail
-    let cx = 0.22 - 0.03 * t - 0.015 * g_female;
-    let halfw = mix(0.034 + 0.050 * g_female + 0.016 * g_hat, 0.014 + 0.040 * g_female, t);
-    let cyc = mix(-0.24 + 0.10 * g_female, -0.10, g_hat);
-    let cyh = mix(0.42 - 0.10 * g_female, 0.28, g_hat);
-    var d = sdRoundBox(ax - vec3f(cx, cyc, 0.0), vec3f(halfw, cyh, 0.11 + 0.03 * g_female), 0.03 + 0.03 * g_female);
-    let crh = mix(0.26 + 0.05 * g_female, 0.14, g_hat);
-    d = smin(d, sdEllipsoid(q - vec3f(0.0, mix(0.10, 0.02, g_hat), -0.03),
-                            vec3f(0.26 + 0.05 * g_female, crh, 0.26 + 0.02 * g_female)), 0.1);
-    d = smin(d, sdEllipsoid(ax - vec3f(0.23, -0.10, 0.02), vec3f(0.10, 0.26, 0.14)) + (1.0 - g_female) * 1e3, 0.08);
-    // wizard: felt tufts at the temples, under the brim, not a curtain over the face
-    var tuft = sdEllipsoid(ax - vec3f(0.19, 0.12, 0.08), vec3f(0.075, 0.085, 0.065));
-    tuft = smin(tuft, sdEllipsoid(ax - vec3f(0.21, 0.00, 0.05), vec3f(0.07, 0.12, 0.07)), 0.05);
-    d = smin(d, tuft + (1.0 - g_hat) * 1e3, 0.05);
-    d = max(d, -sdEllipsoid(q - vec3f(0.0, -0.05, 0.28), vec3f(0.255, 0.42, 0.18)));
-    // female: cap the crown AFTER the face carve so looking up doesn't show a centre part
-    d = smin(d, sdEllipsoid(q - vec3f(0.0, 0.26, 0.10), vec3f(0.21, 0.105, 0.17)) + (1.0 - g_female) * 1e3, 0.07);
+    var d: f32;
+    if (g_female > 0.5) {
+        // pancake bob: original side mass, flattened crown. A 0.31-radius sphere at y=0.10
+        // once wrapped the whole upper head as a 'fro.
+        let t = clamp((0.14 - ax.y) / 0.78, 0.0, 1.0);     // 0 at the temple .. 1 at the tail
+        let cx = 0.205 - 0.03 * t;
+        let halfw = mix(0.084, 0.054, t);
+        d = sdRoundBox(ax - vec3f(cx, -0.14, 0.0), vec3f(halfw, 0.32, 0.14), 0.06);
+        d = smin(d, sdEllipsoid(q - vec3f(0.0, 0.22, 0.00), vec3f(0.28, 0.13, 0.20)), 0.06);
+        d = smin(d, sdEllipsoid(ax - vec3f(0.23, -0.10, 0.02), vec3f(0.10, 0.26, 0.14)), 0.08);
+        d = max(d, -sdEllipsoid(q - vec3f(0.0, -0.05, 0.28), vec3f(0.255, 0.42, 0.18)));
+        // wider, flatter crown cap AFTER the face carve so looking up doesn't show a centre part
+        d = smin(d, sdEllipsoid(q - vec3f(0.0, 0.27, 0.10), vec3f(0.28, 0.105, 0.17)), 0.08);
+    } else {
+        let t = clamp((0.14 - ax.y) / 0.78, 0.0, 1.0);     // 0 at the temple .. 1 at the tail
+        let cx = 0.22 - 0.03 * t;
+        let halfw = mix(0.034 + 0.016 * g_hat, 0.014, t);
+        let cyc = mix(-0.24, -0.10, g_hat);
+        let cyh = mix(0.42, 0.28, g_hat);
+        d = sdRoundBox(ax - vec3f(cx, cyc, 0.0), vec3f(halfw, cyh, 0.11), 0.03);
+        let crh = mix(0.26, 0.14, g_hat);
+        d = smin(d, sdEllipsoid(q - vec3f(0.0, mix(0.10, 0.02, g_hat), -0.03),
+                                vec3f(0.26, crh, 0.26)), 0.1);
+        // wizard: felt tufts at the temples, under the brim, not a curtain over the face
+        var tuft = sdEllipsoid(ax - vec3f(0.19, 0.12, 0.08), vec3f(0.075, 0.085, 0.065));
+        tuft = smin(tuft, sdEllipsoid(ax - vec3f(0.21, 0.00, 0.05), vec3f(0.07, 0.12, 0.07)), 0.05);
+        d = smin(d, tuft + (1.0 - g_hat) * 1e3, 0.05);
+        d = max(d, -sdEllipsoid(q - vec3f(0.0, -0.05, 0.28), vec3f(0.255, 0.42, 0.18)));
+    }
     d -= 0.009 * vnoise(q * vec3f(55.0, 16.0, 55.0));
     return d;
 }
