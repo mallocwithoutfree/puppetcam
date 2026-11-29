@@ -550,7 +550,7 @@ class Grabber(threading.Thread):
 
 def look(args, style):
     """Hair and facial hair: built-in defaults <- detected/saved style <- explicit command-line switches."""
-    hair, beard, brow = "salt", "gray", None
+    hair, beard, brow = "brown", "gray", None
     goatee, mustache, full = True, False, False
     if style is not None:
         hair, beard, brow = style["hair"], style["beard"], style["brow"]
@@ -586,7 +586,7 @@ def main():
     ap.add_argument("--beard", choices=HAIR)
     ap.add_argument("--brows", choices=HAIR)
     ap.add_argument("--hairline", choices=HAIRLINES, default="receding",
-                    help="widow's peak, straight, receding (bald front crown, the default), bald (side/back fringe)")
+                    help="widow's peak, straight, receding (high forehead, comb-over, the default), bald (side/back fringe)")
     ap.add_argument("--forehead", type=float, default=0.0,
                     help="0..1: move the front hairline up and back (bigger forehead); ~0.35-0.5 keeps the peak visible")
     ap.add_argument("--no-beard", action="store_true", help="no goatee or full beard")

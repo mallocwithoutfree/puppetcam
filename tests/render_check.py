@@ -17,6 +17,8 @@ Checks (each one exists because the bug it guards against actually shipped once)
   style     - auto-style facial-hair and color decisions; command-line switches override them
   hairline  - --hairline types differ as named (widow/straight > receding > bald)
   forehead  - default (receding) look: the band above the brows is skin, not a hair helmet
+  jowls     - the jaw tapers: no second bulge at the chin (chipmunk pouches)
+  combover  - receding hair covers the crown (combed back), temples stay skin
   goatee    - default goatee covers the chin (a paintbrush once hung off a point)
   roll      - the torso tilts the same way as the head, pinned at the base of the neck
   outline   - turned, open mouth: the mouth ends inside the cheek (the hinge once split the sides)
@@ -52,7 +54,7 @@ import puppet_style
 import puppet_gpu as pg
 from puppet_gpu import GpuPuppet
 
-CFG = {"skin": p.SKIN["medium"], "hair": p.HAIR["salt"], "beard": p.HAIR["gray"], "beard_on": True,
+CFG = {"skin": p.SKIN["medium"], "hair": p.HAIR["brown"], "beard": p.HAIR["gray"], "beard_on": True,
        "glasses": True, "long": 1.0, "shirt": p.SHIRT["blue"], "pez": 0.35, "shoulders": 0.8,
        "headphones": True, "mustache": False, "full_beard": False, "brow": p.HAIR["gray"],
        "hairline": "receding", "forehead": 0.0}
@@ -616,6 +618,71 @@ def check_high_forehead(r):
     return share > 0.55, f"forehead skin share {share:.2f} (> 0.55) skin {skin} hair {hair} / {n}"
 
 
+def _sil_width(a, wy, band=3):
+    y = int(p.PADT + (p.ANCHOR[1] - wy) * p.S)
+    row = a[max(0, y - band): y + band + 1] > 0.999
+    cols = np.nonzero(row.any(0))[0]
+    return int(cols[-1] - cols[0]) if len(cols) else 0
+
+
+def check_jowls(r):
+    """The default head is an oval bag, not a pear: the jaw tapers. Chipmunk jowl pouches once
+    made a second bulge, wider at the chin than at the mouth hinge."""
+    g = GpuPuppet(dict(CFG, headphones=False, glasses=False, beard_on=False),
+                  p.S, p.PADT, p.OUT_H, p.MOUTH_OPEN, ss=1)
+    _, a, _ = g.head(state())
+    hinge = _sil_width(a, -0.16)
+    jowl = _sil_width(a, -0.27)
+    if hinge < 80:
+        return False, f"hinge silhouette empty ({hinge} px)"
+    ratio = jowl / hinge
+    return ratio < 1.02, f"jowl/hinge {ratio:.3f} (< 1.02) jowl {jowl} hinge {hinge}"
+
+
+def check_combover(r):
+    """Receding hair is a comb-over: hair on the crown, skin at the temples. A bald horseshoe
+    (hair only on the upper sides) and a felt helmet wrapping the forehead both failed this."""
+    g = GpuPuppet(dict(CFG, headphones=False, glasses=False), p.S, p.PADT, p.OUT_H, p.MOUTH_OPEN, ss=1)
+    g.debug_view = 3
+    c, a, _ = g.head(state())
+    g.debug_view = 0
+    ids = np.rint(c[..., 2].astype(np.float32) / 16).astype(int)
+
+    def band(y0w, y1w, x0w, x1w):
+        y0 = int(p.PADT + (p.ANCHOR[1] - y1w) * p.S)
+        y1 = int(p.PADT + (p.ANCHOR[1] - y0w) * p.S)
+        if y0 > y1:
+            y0, y1 = y1, y0
+        cx = p.S // 2
+        xa = cx + int(x0w * p.S)
+        xb = cx + int(x1w * p.S)
+        if xa > xb:
+            xa, xb = xb, xa
+        solid = a[y0:y1, xa:xb] > 0.999
+        n = int(solid.sum())
+        hair = int(((ids[y0:y1, xa:xb] == M_HAIR) & solid).sum())
+        skin = int(((ids[y0:y1, xa:xb] == M_SKIN) & solid).sum())
+        return n, hair, skin
+
+    cn, ch, cs = band(0.26, 0.34, -0.10, 0.10)
+    if cn < 200:
+        return False, f"crown strip empty ({cn} px)"
+    crown = ch / cn
+    # temples: forehead corners, in front of the receded line (not the hair on the sides of the head)
+    tn, th, ts = band(0.16, 0.22, 0.08, 0.14)
+    ln, lh, ls = band(0.16, 0.22, -0.14, -0.08)
+    if min(tn, ln) < 80:
+        return False, f"temple strip empty L {ln} R {tn}"
+    temple_hair = max(th / tn, lh / ln)
+    # side hair from the front: a receding comb-over still has hair above the ears, not a tiny top cap
+    sn, sh, ss = band(0.10, 0.22, 0.18, 0.26)
+    side = sh / sn if sn else 0.0
+    ok = crown > 0.40 and temple_hair < 0.22 and side > 0.20
+    return ok, (f"crown hair {crown:.2f} (> 0.40) {ch}/{cn}; "
+                f"temple hair L {lh / ln:.2f} R {th / tn:.2f} (< 0.22); "
+                f"side hair {side:.2f} (> 0.20) {sh}/{sn}")
+
+
 def check_goatee_width(r):
     """The goatee is a sewn-on felt pad covering the chin, not a thin paintbrush hanging off a point."""
     g = GpuPuppet(dict(CFG, headphones=False, glasses=False, mustache=False, full_beard=False),
@@ -784,6 +851,7 @@ def main():
                      ("nose", check_nose), ("felt", check_felt), ("body", check_body), ("neck", check_neck), ("erase", check_erase),
                      ("plate", check_plate_mismatch), ("style", check_style),
                      ("hairline", check_hairline), ("forehead", check_high_forehead),
+                     ("jowls", check_jowls), ("combover", check_combover),
                      ("goatee", check_goatee_width), ("roll", check_roll), ("mouth", check_mouth),
                      ("outline", check_outline), ("smile", check_smile),
                      ("female", check_female), ("female_mouth", check_female_mouth),

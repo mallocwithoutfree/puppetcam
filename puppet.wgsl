@@ -170,7 +170,7 @@ fn headBase(q: vec3f) -> f32 {
     let hy = (0.31 + 0.06 * g_long) * (1.0 - 0.09 * g_female);
     var c = q - vec3f(0.0, -0.03, 0.0);
     let t = clamp(-c.y / hy, -1.0, 1.0);
-    c.x = c.x / (1.0 + 0.12 * (1.0 - 0.8 * g_female) * t);    // heavier, wider at the jaw (much slimmer when female)
+    c.x = c.x / (1.0 + 0.04 * (1.0 - 0.8 * g_female) * t);    // slight jaw width; 0.12 made chipmunk pouches
     // taper the whole width in a bit when female (a narrower, softer face, not a broad male skull)
     c.x = c.x / (1.0 - 0.06 * g_female);
     let e = sdEllipsoid(c, vec3f(0.25, hy, 0.21));
@@ -180,7 +180,8 @@ fn headBase(q: vec3f) -> f32 {
 }
 
 // hair cap by --hairline (g_hairline): 0 widow's peak, 1 straight, 2 receding, 3 bald.
-// All share the sides and back down to the nape (under the headphones); they differ at the front/top
+// All share the sides and back down to the nape (under the headphones); they differ at the front/top.
+// Receding keeps hair on the crown (a comb-over); bald is the horseshoe fringe.
 fn hairAmt(q: vec3f) -> f32 {
     let front = smoothstep(-0.02, 0.17, q.z);
     var front_hl = 0.0;
@@ -190,18 +191,17 @@ fn hairAmt(q: vec3f) -> f32 {
     } else if (g_hairline < 1.5) {
         // square-ish full front; a touch lower for the --vulcan bowl fringe
         front_hl = 0.245 - 1.1 * q.x * q.x - 0.03 * g_vulcan;
+    } else if (g_hairline < 2.5) {
+        // receding: high forehead, temples recede (M), then hair comes down the sides
+        let ax = abs(q.x);
+        front_hl = 0.26 + 0.09 * smoothstep(0.05, 0.12, ax) * (1.0 - smoothstep(0.14, 0.24, ax));
     } else {
-        // receded at the temples (bald and receding): high forehead, hair stays on the sides
+        // bald: fringe around the sides; hairline sits lower at the temples
         front_hl = 0.26 - 1.4 * q.x * q.x;
     }
     // --forehead moves the front hairline up and back over the crown (bigger forehead)
     front_hl += 0.16 * g_forehead;
     var hair = smoothstep(-0.008, 0.008, q.y - mix(-0.14, front_hl, front));
-    if (g_hairline > 1.5 && g_hairline < 2.5) {
-        // receding: bald dome over the forehead and front crown, hair remains at the upper sides
-        let e = (q.x / 0.14) * (q.x / 0.14) + ((q.z - 0.18) / 0.15) * ((q.z - 0.18) / 0.15);
-        hair *= 1.0 - (1.0 - smoothstep(0.85, 1.2, e)) * smoothstep(0.02, 0.12, q.y);
-    }
     if (g_hairline > 2.5) {
         // bald: a horseshoe fringe round the sides and back, nothing on top
         hair *= 1.0 - smoothstep(0.08, 0.13, q.y);
@@ -218,22 +218,26 @@ fn skull(q: vec3f) -> vec2f {
     // brow fold: a slight rise in the bag (the brows themselves are applied hair on top)
     d = smin(d, sdEllipsoid(q - vec3f(0.0, 0.135, 0.165), vec3f(0.18, 0.032, 0.038) * vec3f(1.0, 1.0 - 0.5 * g_female, 1.0 - 0.45 * g_female)), 0.05);
     let ax = vec3f(abs(q.x), q.y, q.z);
-    // cheeks: a smile pushes them up and out (apple cheeks); small, like stuffing, not cheekbones
+    // cheeks: a smile pushes them up and out (apple cheeks); small, like stuffing, not nut-pouches
     let sm = max(g_corners, 0.0);
-    d = smin(d, sdSphere(ax - vec3f(0.13 + 0.01 * sm - 0.012 * g_female, -0.10 + 0.035 * sm + 0.03 * g_female, 0.14 + 0.02 * sm), (0.085 + 0.012 * sm) * (1.0 - 0.14 * g_female)), 0.05);
+    d = smin(d, sdSphere(ax - vec3f(0.115 + 0.01 * sm - 0.012 * g_female, -0.08 + 0.035 * sm + 0.03 * g_female, 0.13 + 0.02 * sm), (0.055 + 0.012 * sm) * (1.0 - 0.14 * g_female)), 0.04);
     // chin: narrower, shorter and tapered when female (a soft chin, not a heavy male jaw)
     d = smin(d, sdEllipsoid(q - vec3f(0.0, -0.31 + 0.04 * g_female, 0.12), vec3f(0.11 * (1.0 - 0.4 * g_female), 0.08 * (1.0 - 0.15 * g_female), 0.09)), 0.05);
-    // jowls: fabric beside the chin. Outline check needs this blob: a fully open mouth at
-    // yaw 30° once ran the cut face to the silhouette when they were scaled down.
+    // jowls: a little fabric beside the chin. Full-size pouches read as chipmunk cheeks; the outline
+    // check still needs some width here so an open mouth at yaw 30° stays inside the cheek.
     let jw = 1.0 - 0.85 * g_female - 0.70 * g_hat;
-    d = smin(d, sdEllipsoid(ax - vec3f(0.165 - 0.03 * g_female, -0.27, 0.11), vec3f(0.1, 0.12, 0.09) * vec3f(jw, 1.0 - 0.5 * g_female, jw)), 0.06);
+    d = smin(d, sdEllipsoid(ax - vec3f(0.14 - 0.03 * g_female, -0.26, 0.10), vec3f(0.055, 0.07, 0.055) * vec3f(jw, 1.0 - 0.5 * g_female, jw)), 0.05);
     // nose: a sewn-on felt tube sitting on the bag; tip stays at z=0.325 (NOSE in puppet_gpu.py)
     let nr = 0.055 * (1.0 - 0.40 * g_female);
     d = smin(d, sdCapsule(q, vec3f(0.0, -0.018, 0.205), vec3f(0.0, -0.032, 0.325 - nr), nr), 0.02);
     d = max(d, -sdSphere(ax - vec3f(0.020, -0.055, 0.28), 0.011));
     let h = hairAmt(q) * (1.0 - g_hat * smoothstep(0.12, 0.20, q.y));
     if (h > 0.0) {
-        d -= h * (0.016 + 0.010 * vnoise(q * vec3f(55.0, 14.0, 55.0)));
+        // thin comb-over: strands run back along the scalp, a bit thicker at the sides
+        let strand = vnoise(q * vec3f(72.0, 18.0, 18.0));
+        let thick = mix(0.013, 0.0055, smoothstep(0.04, 0.22, q.y))
+                  * mix(1.0, 1.30, smoothstep(0.12, 0.20, abs(q.x)));
+        d -= h * (thick + 0.004 * strand);
     }
     let b = beardAmt(q);
     if (b > 0.0) {
@@ -684,7 +688,9 @@ fn shade(p: vec3f, rd: vec3f, mat: f32) -> vec3f {
     }
     var alb = albedo(mat);
     let felt = isFelt(mat);                            // brows are sewn felt strips, same pile as the bag
-    if (felt) {
+    // scalp hair (short cap, not a felt bob): combed-back strands, not fleece pile
+    let scalp = (mat == M_HAIR) && (g_longhair < 0.5);
+    if (felt && !scalp) {
         // fleece: fine pile + coarse mottle in color, fiber bumps in the normal
         let fq = q * 150.0;
         alb *= 0.82 + 0.22 * vnoise(fq) + 0.12 * vnoise(q * 38.0);
@@ -698,6 +704,13 @@ fn shade(p: vec3f, rd: vec3f, mat: f32) -> vec3f {
             // strands: streaky along the growth direction
             alb *= 0.65 + 0.6 * vnoise(q * vec3f(260.0, 40.0, 260.0));
         }
+    }
+    if (scalp) {
+        let along = q.y * 0.50 + q.z * -0.85;
+        let strand = vnoise(vec3f(q.x * 85.0, along * 14.0, q.z * 9.0));
+        let strand2 = vnoise(vec3f(q.x * 160.0, along * 28.0, q.y * 11.0));
+        alb *= 0.48 + 0.58 * strand + 0.18 * strand2;
+        n = normalize(n + 0.30 * (strand - 0.5) * vec3f(1.0, 0.15, 0.22));
     }
     if (mat == M_MOUTH || mat == M_TONGUE) {
         // inside the mouth: darker the deeper toward the hinge, so the cavity recedes
@@ -733,7 +746,16 @@ fn shade(p: vec3f, rd: vec3f, mat: f32) -> vec3f {
     var col = alb * (0.88 * diff * mix(0.35, 1.0, sh) * vec3f(1.0, 0.97, 0.92) +
                      0.3 * ao * sky * vec3f(0.85, 0.9, 1.0) + 0.05 * ao);
     let ndv = max(dot(n, v), 0.0);
-    if (felt) {
+    if (scalp) {
+        // Kajiya-Kay sheen along the comb-back; slicked hair, not felt pile
+        let T = normalize(vec3f(0.10 * sign(q.x), 0.50, -0.85));
+        let tl = dot(T, L);
+        let tv = dot(T, v);
+        let sinL = sqrt(max(1.0 - tl * tl, 0.0));
+        let sinV = sqrt(max(1.0 - tv * tv, 0.0));
+        let kk = pow(max(sinL * sinV - tl * tv, 0.0), 22.0);
+        col += 0.20 * kk * sh * mix(alb, vec3f(0.82, 0.75, 0.62), 0.35);
+    } else if (felt) {
         // velvet sheen: fibers catch light at grazing angles; no mirror highlight
         col += pow(1.0 - ndv, 2.5) * 0.4 * (alb * 0.7 + vec3f(0.05)) * ao;
     } else {

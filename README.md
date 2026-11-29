@@ -163,10 +163,10 @@ silently set to the nearest limit.
 | `--wizard-hat` | off | flag | Full wizard preset: a tall pointed grey felt hat, long grey hair, and a long grey beard with a mustache. Turns off the headphones and the glasses (the brim clips the band; glasses bury the eyes). Colour and facial-hair switches still apply; combinable with any other look. |
 | `--teeth` | off | flag | Upper and lower rows of teeth, revealed when the mouth opens and hidden behind the lips when it is closed. Combinable with any other look. |
 | `--skin` | `medium` | `light`, `medium`, `tan`, `deep` | Felt skin colour. Not auto-detected, because lighting changes it too much. |
-| `--hair` | auto, else `salt` | `gray`, `salt`, `white`, `brown`, `black` | Head-hair colour. |
+| `--hair` | auto, else `brown` | `gray`, `salt`, `white`, `brown`, `black` | Head-hair colour. |
 | `--beard` | auto, else `gray` | same as `--hair` | Beard and mustache colour. |
 | `--brows` | auto, else beard colour | same as `--hair` | Eyebrow colour. |
-| `--hairline` | `receding` | `widow`, `straight`, `receding`, `bald` | Front hairline. `receding` is a bald front crown (the default), `widow` a widow's peak, `straight` a square front, `bald` a fringe at the sides and back only. |
+| `--hairline` | `receding` | `widow`, `straight`, `receding`, `bald` | Front hairline. `receding` is a high forehead with receded temples and a comb-over on the crown (the default), `widow` a widow's peak, `straight` a square front, `bald` a fringe at the sides and back only. |
 | `--forehead` | `0.0` | `0`–`1` (clamped) | Moves the front hairline up and back for a bigger forehead. `0.35`–`0.5` keeps the widow's peak visible. Has no effect with `bald`. |
 | `--mustache` | auto | flag | Add a mustache. |
 | `--no-mustache` | auto | flag | Remove the mustache. Wins over `--mustache`. |

@@ -128,12 +128,15 @@ Render target rgba8 (premultiplied), read back, downsampled as uint8, then unpre
 Head renders at 1.5× supersampling (same look as 2× at output size; 2× starved the GPU segmenter); body at 1× (`BODY_UNIT`=300 px/unit, main rescales).
 
 1. **Head shape** `headBase`: mix(ellipsoid, stuffed rounded box) by `--pez` (default 0.35, a stuffed bag;
-   1 is still the Pez block), height by `--long`, wider at the jaw.
+   1 is still the Pez block), height by `--long`, a slight jaw width (0.04; 0.12 made chipmunk pouches).
    Stuffing is outward so it cannot eat the mouth-to-outline margin (`0.24 < jaw ~0.27`).
    `skull` is a lumpy stuffed bag (outward stuffing, a slight brow fold, small cheeks, a sewn-on nose tube);
-   subtracts nostrils; raises the hair cap (`hairAmt`, by `--hairline`: default `receding` = high forehead and
-   bald front crown with hair at the sides; `widow` = forehead-top hairline rising over the temples with a
+   subtracts nostrils; raises a thin comb-over (`hairAmt`, by `--hairline`: default `receding` = high forehead,
+   receded temples, hair on the crown; `widow` = forehead-top hairline rising over the temples with a
    0.07-deep, 0.075 half-width central peak; `straight`; `bald` = side/back fringe).
+   Default hair colour is brown. Scalp hair is shaded as combed-back strands (Kajiya-Kay sheen), not felt pile;
+   `--female` / `--wizard-hat` long hair stays felt. `jowls` check: jaw/hinge silhouette < 1.02.
+   `combover` check: crown hair share > 0.40, temple hair < 0.22.
 2. **Upper parts** (ride the upper head, never cut): ping-pong eyes, felt lid shells (edge height from
    `lid`), brows, mustache (`--mustache` only), glasses (thin rings, bridge, temples), headphones (band, sliders, cups, pads).
    **Brows are sewn felt strips**, not hair locks: a folded taper along `browInner`/`browOuter` (brow-up/down,
@@ -151,8 +154,9 @@ Head renders at 1.5× supersampling (same look as 2× at output size; 2× starve
    3 = material id (red/16; hits *and* halo, use ss=1 so ids don't average). Halo must encode ids:
    felt albedo (gray hair red ≈ 128) otherwise aliases as M_MOUTH.
 4. **Fleece shading** `shade`: sRGB→linear albedo × fiber noise; bumped normal; wrap diffuse key with soft
-   shadow (28-step SDF march), hemispheric fill × AO; grazing sheen instead of specular. Only eyes, glasses,
-   headphones and buttons get a highlight. Closed mouth = stitched line along the hinge, bent by `corners`.
+   shadow (28-step SDF march), hemispheric fill × AO; grazing sheen instead of specular. Scalp hair (short cap,
+   not a felt bob) skips the pile and uses combed-back strand noise plus Kajiya-Kay sheen. Only eyes, glasses,
+   headphones and buttons get a mirror highlight. Closed mouth = stitched line along the hinge, bent by `corners`.
 5. **Silhouette**: rays that miss but pass within `fuzz` of a felt surface get noisy partial alpha
    (fiber halo); hard props get none.
 6. `GpuPuppet.nose_point` re-implements the hinge/rotation/projection in numpy to return the nose tip in
@@ -179,7 +183,9 @@ Head renders at 1.5× supersampling (same look as 2× at output size; 2× starve
 | Closed mouth never splits the skull | Normal samples read the cut plane: thin line along the closed hinge |
 | March out of steps while still inside the bound = hit, not miss | Rays skimming the lip edge ran out of 160 steps → partial-alpha see-through specks in the open mouth |
 | Exposure: front-lit face ≈ albedo (key 0.88, fill 0.3); `felt` check counts clipped skin | Skin red channel clipped on 21k px: hot plastic look |
-| No specular on felt materials (`isFelt`) | Plastic look (owner's stated failure mode) |
+| Default jaw tapers (`jowls` check: silhouette at y=−0.27 / hinge y=−0.16 < 1.02) | Chipmunk pouches: a second bulge at the chin, wider than the mouth hinge |
+| Receding hair is a comb-over (`combover` check: crown hair share > 0.40, temple hair < 0.22); default colour brown | Bald horseshoe (dome carve left only side hair) and a gray felt helmet wrapping the forehead |
+| No specular on felt materials (`isFelt`); scalp hair is the exception (strand sheen, not a mirror blob) | Plastic look (owner's stated failure mode) |
 | `nose_point` mirrors the shader's hinge/rotation/camera; `nose` check | Puppet slides sideways against the face |
 | GPU device created on, and used only from, the render worker | (design rule: one thread owns the device) |
 | Downsample premultiplied uint8, unpremultiply only `0<a<1` | 11.6 ms float conversion per head render |
@@ -221,7 +227,7 @@ Add a check to `tests/render_check.py` for any new visual bug before fixing it.
 | Switch | Default | Notes |
 |---|---|---|
 | `--skin` light/medium/tan/deep | medium | |
-| `--hair`, `--beard`, `--brows` gray/salt/white/brown/black | auto (else salt / gray / = beard) | override auto-style |
+| `--hair`, `--beard`, `--brows` gray/salt/white/brown/black | auto (else brown / gray / = beard) | override auto-style |
 | `--no-beard`, `--full-beard`, `--mustache`, `--no-mustache` | auto | override detected facial hair |
 | `--female` | off | preset: rounder head (`pez` 0.3 unless given), brown felt bob, eyelashes, lips, bust; softened face (smaller/narrower nose, finer arched brows, softer brow ridge, slimmer jaw, no jowls, shorter tapered chin — all gated on `g_female`); no glasses, no facial hair; headphones off. Each underlying switch still overridable |
 | `--vulcan` | off | pointed ears + upswept brows + straight bowl hairline; headphones off (cups cover the ears). Independent flag, combinable with any look |
