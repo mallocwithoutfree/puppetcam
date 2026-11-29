@@ -165,7 +165,7 @@ silently set to the nearest limit.
 | `--skin` | `medium` | `light`, `medium`, `tan`, `deep` | Felt skin colour. Not auto-detected, because lighting changes it too much. |
 | `--hair` | auto, else `brown` | `gray`, `salt`, `white`, `brown`, `black` | Head-hair colour. |
 | `--beard` | auto, else `gray` | same as `--hair` | Beard and mustache colour. |
-| `--brows` | auto, else beard colour | same as `--hair` | Eyebrow colour. |
+| `--brows` | auto, else `brown` | same as `--hair` | Eyebrow colour. |
 | `--hairline` | `receding` | `widow`, `straight`, `receding`, `bald` | Front hairline. `receding` is a high forehead with receded temples and a comb-over on the crown (the default), `widow` a widow's peak, `straight` a square front, `bald` a fringe at the sides and back only. |
 | `--forehead` | `0.0` | `0`–`1` (clamped) | Moves the front hairline up and back for a bigger forehead. `0.35`–`0.5` keeps the widow's peak visible. Has no effect with `bald`. |
 | `--mustache` | auto | flag | Add a mustache. |

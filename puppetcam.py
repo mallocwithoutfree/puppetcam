@@ -550,7 +550,7 @@ class Grabber(threading.Thread):
 
 def look(args, style):
     """Hair and facial hair: built-in defaults <- detected/saved style <- explicit command-line switches."""
-    hair, beard, brow = "brown", "gray", None
+    hair, beard, brow = "brown", "gray", "brown"
     goatee, mustache, full = True, False, False
     if style is not None:
         hair, beard, brow = style["hair"], style["beard"], style["brow"]
