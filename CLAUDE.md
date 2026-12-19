@@ -283,9 +283,12 @@ Add a check to `tests/render_check.py` for any new visual bug before fixing it.
 
 ## Design guardrails
 
-The puppet is an original design. Keep it that way: no recreations of specific puppet characters
+The puppet is an original design. Keep it that way: no recreations of specific named puppet characters
 (including Sesame Street / Muppets characters) and no copies of specific branded product designs
-(the headphones are deliberately generic). Generic puppet mechanics (hinged mouth, felt, ping-pong eyes) are fine.
+(the headphones are deliberately generic). Generic practical-puppet mechanics and photorealistic
+physical craft—Antron/wool fleece, Charlie sheen, foam stuffing, stitched seams, matte flocked mouth
+plates, directional hair/beard fibers, woven cloth, softbox eye catchlights, backlit silhouette fuzz,
+and live webcam lighting/grain matching—are encouraged and have no IP restriction.
 
 ## Owner conventions
 

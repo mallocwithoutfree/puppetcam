@@ -50,7 +50,7 @@ class GpuPuppet:
         self.dev = adapter.request_device_sync()
         with open(SHADER) as f:
             mod = self.dev.create_shader_module(code=f.read())
-        self.ubuf = self.dev.create_buffer(size=16 * 14, usage=wgpu.BufferUsage.UNIFORM | wgpu.BufferUsage.COPY_DST)
+        self.ubuf = self.dev.create_buffer(size=16 * 16, usage=wgpu.BufferUsage.UNIFORM | wgpu.BufferUsage.COPY_DST)
         self.pipe = self.dev.create_render_pipeline(
             layout="auto",
             vertex={"module": mod, "entry_point": "vs"},
@@ -61,12 +61,25 @@ class GpuPuppet:
                                                entries=[{"binding": 0, "resource": {"buffer": self.ubuf}}])
         self.targets = {}
         self.debug_view = 0                   # diagnostics: 1 material false color, 2 depth, 3 material id
+        # room lighting defaults (linear RGB key/ambient tints, horizontal key direction in -0.65..0.65)
+        self.light_tint = (1.0, 0.97, 0.92)
+        self.ambient_tint = (0.85, 0.90, 1.0)
+        self.light_dir_x = -0.35
+
+    def set_light(self, light_tint=None, ambient_tint=None, light_dir_x=None):
+        """Update live room lighting estimate (used on the next render); call on the render worker."""
+        if light_tint is not None:
+            self.light_tint = tuple(float(x) for x in light_tint)
+        if ambient_tint is not None:
+            self.ambient_tint = tuple(float(x) for x in ambient_tint)
+        if light_dir_x is not None:
+            self.light_dir_x = float(light_dir_x)
 
     def _params(self, st, mode, extra):
         cfg = self.cfg
         mouth = st.get("mouth", 0.0)
         closed = mouth < self.mouth_open
-        v = np.zeros((14, 4), np.float32)
+        v = np.zeros((16, 4), np.float32)
         v[0] = (st["yaw"], st["pitch"], 0.0 if closed else mouth, st.get("lid", 0.35))
         v[1] = (*st.get("gaze", (0.0, 0.0)), *st.get("brow", (0.0, 0.0)))
         v[2] = (st.get("corners", 0.0), cfg["pez"], cfg["long"], mode)
@@ -89,6 +102,8 @@ class GpuPuppet:
         v[12] = (1.0 if cfg.get("female") else 0.0, 1.0 if cfg.get("long_hair") else 0.0,
                  1.0 if cfg.get("lashes") else 0.0, 1.0 if cfg.get("lips") else 0.0)
         v[13] = (*_lin(cfg.get("lip", LIP)), 1.0 if cfg.get("bust") else 0.0)
+        v[14] = (*self.light_tint, self.light_dir_x)
+        v[15] = (*self.ambient_tint, 1.0 if cfg.get("shirt_plaid") else 0.0)
         return v
 
     def set_cfg(self, cfg):
@@ -141,7 +156,7 @@ class GpuPuppet:
     def head(self, st):
         ss, S = self.ss, self.S
         w, h = int(S * ss), int(self.out_h * ss)      # w stays a multiple of 64 for readback rows
-        fuzz = 0.007
+        fuzz = 0.009
         extra = (F_HEAD, fuzz, S * ss, 0.5 * w, (0.40 * S + self.padt) * ss, 0.78)
         rgba = self._draw(w, h, self._params(st, 0.0, extra))
         bgr, a = self._unpremultiply(rgba, (S, self.out_h))
@@ -159,6 +174,6 @@ class GpuPuppet:
         f = F_HEAD / hu
         neck_top = min((neck + NECK_PAST_CENTRE) / hu, BODY_TOP - 0.04)
         st = {"yaw": yaw, "pitch": 0.0, "neck_top": neck_top}
-        extra = (f, 0.012, u, ox, oy, 3.6)
+        extra = (f, 0.015, u, ox, oy, 3.6)
         bgr, a = self._unpremultiply(self._draw(w, h, self._params(st, 1.0, extra)), (w, h))
         return bgr, a, ox, oy

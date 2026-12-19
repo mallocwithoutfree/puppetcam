@@ -6,7 +6,7 @@
 // Felt, not plastic: no specular on fabric, wrap diffuse, grazing sheen, fiber albedo/normal noise,
 // AO, soft shadows, and a fuzzy fiber halo on the silhouette instead of a hard edge.
 
-struct Params { v: array<vec4f, 14> };
+struct Params { v: array<vec4f, 16> };
 @group(0) @binding(0) var<uniform> P: Params;
 
 // decoded parameters (set once per fragment in fs)
@@ -40,6 +40,10 @@ var<private> g_vulcan: f32;     // pointed ears + upswept brows (the bowl hairli
 var<private> g_hat: f32;        // wizard hat: tall brimmed felt cone (reuses M_SHIRT in the head pass)
 var<private> g_longbeard: f32;  // long flowing beard hanging below the chin (wizard preset)
 var<private> g_teeth: f32;      // upper + lower rows of teeth (enamel, reuses M_BUTTON in the head pass)
+var<private> g_ltint: vec3f;    // live room key-light tint (linear RGB)
+var<private> g_atint: vec3f;    // live room ambient tint (linear RGB)
+var<private> g_lx: f32;         // live room key-light x direction (-0.65..0.65)
+var<private> g_plaid: f32;      // brushed flannel plaid pattern on the torso shirt
 
 const M_SKIN = 0.0;
 const M_HAIR = 1.0;
@@ -590,14 +594,15 @@ fn bodyMap(pw: vec3f) -> vec2f {
     let sh = g_shoulders / 0.8;
     let ax = vec3f(abs(p.x), p.y, p.z);
     var c = p;
-    c.y += 0.2 * smoothstep(0.2, 1.0, ax.x);       // sloping shoulders
-    var d = sdRoundBox(c - vec3f(0.0, -1.32, -0.02), vec3f(0.92 * sh, 1.25, 0.30), 0.30);
+    c.y += 0.24 * smoothstep(0.18, 1.05, ax.x);      // smooth sloping shoulders
+    var d = sdRoundBox(c - vec3f(0.0, -1.32, -0.02), vec3f(0.92 * sh, 1.25, 0.30), 0.34);
     // rounded chest so the front isn't a flat slab (kept below the shoulder line)
-    d = smin(d, sdEllipsoid(p - vec3f(0.0, -1.0, 0.0), vec3f(0.8 * sh, 0.8, 0.40)), 0.12);
+    d = smin(d, sdEllipsoid(p - vec3f(0.0, -0.96, 0.0), vec3f(0.84 * sh, 0.82, 0.40)), 0.16);
     if (g_bust > 0.5) {
         d = smin(d, sdEllipsoid(ax - vec3f(0.28 * sh, -0.82, 0.26), vec3f(0.24, 0.20, 0.22)), 0.12);
     }
-    d = smin(d, sdCapsule(ax, vec3f(0.84 * sh, -0.48, -0.02), vec3f(0.97 * sh, -2.6, 0.04), 0.2), 0.05);
+    // larger blend radius keeps the shoulder-to-sleeve transition rounded instead of lumpy
+    d = smin(d, sdCapsule(ax, vec3f(0.80 * sh, -0.56, -0.02), vec3f(0.95 * sh, -2.6, 0.04), 0.22), 0.14);
     d = max(d, -sdCylY(p - vec3f(0.0, 0.0, 0.03), 0.2, -0.5, 1.0));    // neck opening
     var r = vec2f(d, M_SHIRT);
     // collar band standing up around the back of the neck
@@ -713,13 +718,63 @@ fn albedo(mat: f32) -> vec3f {
 }
 
 fn isFelt(mat: f32) -> bool {
-    // the mouth interior and tongue are wet flesh, not fleece: felt fiber noise made the tongue look hairy
-    return !(mat == M_EYE || mat == M_GLASS || mat == M_PHONE || mat == M_BUTTON
-             || mat == M_MOUTH || mat == M_TONGUE);
+    // matte fabric/flocked materials: includes the cloth mouth plate and felt tongue so they never
+    // pick up plastic specular highlights; only eyes, glasses, headphones and buttons/enamel are glossy
+    return !(mat == M_EYE || mat == M_GLASS || mat == M_PHONE || mat == M_BUTTON);
 }
 
-fn shade(p: vec3f, rd: vec3f, mat: f32) -> vec3f {
+// branch-safe noise attenuation using analytical world-units-per-pixel at ray distance t
+fn fadeNoise(freq: f32, px_w: f32) -> f32 {
+    return 1.0 - smoothstep(0.24, 0.72, freq * px_w);
+}
+
+// Charlie sheen NDF (Estevez & Kulla 2017): realistic microfiber velvet / fleece grazing glow
+fn charlieSheen(ndh: f32, ndl: f32, ndv: f32, rough: f32) -> f32 {
+    let r = max(rough, 0.08);
+    let invR = 1.0 / r;
+    let sin2h = max(1.0 - ndh * ndh, 0.0);
+    let ndf = (2.0 + invR) * pow(sin2h, invR * 0.5) * 0.15915494;
+    let vis = 1.0 / (4.0 * max(ndl + ndv - ndl * ndv, 0.08));
+    return ndf * vis;
+}
+
+// soft rectangular window / softbox catchlight reflection for eyeballs & satin glasses
+fn windowCatchlight(r: vec3f, L: vec3f) -> f32 {
+    let up = vec3f(0.0, 1.0, 0.0);
+    let right = normalize(cross(up, L));
+    let lup = cross(L, right);
+    let dx = dot(r, right);
+    let dy = dot(r, lup);
+    let dz = dot(r, L);
+    if (dz <= 0.15) {
+        return 0.0;
+    }
+    let rx = abs(dx / dz);
+    let ry = abs(dy / dz);
+    let rect = (1.0 - smoothstep(0.06, 0.105, rx)) * (1.0 - smoothstep(0.075, 0.125, ry));
+    // soft secondary room window reflection on the opposite side
+    let sec = pow(max(dot(r, normalize(vec3f(-L.x, 0.35, 0.78))), 0.0), 18.0) * 0.24;
+    return rect * 0.95 + sec;
+}
+
+// brushed flannel plaid pattern for --shirt plaid-gray
+fn flannelPlaid(uv: vec2f, base: vec3f) -> vec3f {
+    let gx = fract(uv.x * 3.8);
+    let gy = fract(uv.y * 3.8);
+    let bandX = smoothstep(0.0, 0.05, gx) * (1.0 - smoothstep(0.28, 0.34, gx));
+    let bandY = smoothstep(0.0, 0.05, gy) * (1.0 - smoothstep(0.28, 0.34, gy));
+    let thinX = 1.0 - smoothstep(0.015, 0.04, abs(gx - 0.62));
+    let thinY = 1.0 - smoothstep(0.015, 0.04, abs(gy - 0.62));
+    var c = base;
+    c = mix(c, base * 0.56, 0.52 * bandX);
+    c = mix(c, base * 0.56, 0.52 * bandY);
+    c = mix(c, base * 1.32 + vec3f(0.03), 0.35 * max(thinX, thinY));
+    return c;
+}
+
+fn shade(p: vec3f, rd: vec3f, mat: f32, t: f32) -> vec3f {
     var n = normalAt(p);
+    let n_geom = n;
     let v = -rd;
     var q = p;                                        // pattern space rides with the object
     if (g_mode < 0.5) {
@@ -727,111 +782,239 @@ fn shade(p: vec3f, rd: vec3f, mat: f32) -> vec3f {
     } else {
         q = rotY(p, -g_yaw) * 0.6;
     }
+    let px_w = t / max(P.v[8].x * P.v[7].z, 1.0);
+    let aa_fine = fadeNoise(150.0, px_w);
+    let aa_strand = fadeNoise(220.0, px_w);
+    let aa_weave = fadeNoise(280.0, px_w);
     var alb = albedo(mat);
-    let felt = isFelt(mat);                            // brows are sewn felt strips, same pile as the bag
+    let felt = isFelt(mat);
+    let is_skin = (mat == M_SKIN || mat == M_LID || mat == M_NECK);
+    let is_mouth = (mat == M_MOUTH || mat == M_TONGUE);
+    let is_shirt = (mat == M_SHIRT && g_mode > 0.5);
     // scalp hair (short cap, not a felt bob): combed-back strands, not fleece pile
     let scalp = (mat == M_HAIR) && (g_longhair < 0.5);
     // default goatee: silky hanging strands, not a stuffed felt pad (wizard/full stay felt)
     let short_beard = (mat == M_BEARD) && (g_longbeard < 0.5) && (g_fullbeard < 0.5);
-    if (felt && !scalp && !short_beard) {
-        // fleece: fine pile + coarse mottle in color, fiber bumps in the normal
-        let fq = q * 150.0;
-        alb *= 0.82 + 0.22 * vnoise(fq) + 0.12 * vnoise(q * 38.0);
-        let b = vec3f(vnoise(fq + vec3f(7.1, 0.0, 0.0)), vnoise(fq + vec3f(0.0, 3.7, 0.0)),
-                      vnoise(fq + vec3f(0.0, 0.0, 5.3))) - vec3f(0.5);
-        // coarse stuffing bumps: the bag isn't a smooth mill
+    // long felt hair / wizard beard / full beard: directional combed fibers instead of sandy pile
+    let long_fiber = felt && !scalp && !short_beard && (mat == M_HAIR || mat == M_BEARD);
+
+    if (is_skin) {
+        // Antron fleece: softer micro-pile + gentle directional nap + subtle foam stuffing
+        let fq = q * vec3f(140.0, 118.0, 140.0);
+        let pile = (vnoise(fq) - 0.5) * aa_fine;
+        let nap = (vnoise(q * vec3f(65.0, 165.0, 65.0)) - 0.5) * aa_fine;
+        let mottle = vnoise(q * 28.0) - 0.5;
+        alb *= 1.0 + 0.14 * pile + 0.08 * nap + 0.10 * mottle;
+        let b = (vec3f(vnoise(fq + vec3f(7.1, 0.0, 0.0)), vnoise(fq + vec3f(0.0, 3.7, 0.0)),
+                       vnoise(fq + vec3f(0.0, 0.0, 5.3))) - vec3f(0.5)) * aa_fine;
         let b2 = vec3f(vnoise(q * 6.5 + vec3f(2.1, 0.0, 0.0)), vnoise(q * 6.5 + vec3f(0.0, 4.3, 0.0)),
                        vnoise(q * 6.5 + vec3f(0.0, 0.0, 1.9))) - vec3f(0.5);
-        n = normalize(n + 0.45 * b + 0.28 * b2);
-        if (mat == M_HAIR || mat == M_BEARD) {
-            // strands: streaky along the growth direction
-            alb *= 0.65 + 0.6 * vnoise(q * vec3f(260.0, 40.0, 260.0));
+        n = normalize(n + 0.22 * b + 0.14 * b2);
+        // subtle tailored stitch tuck flanking the nose bridge on the head
+        if (mat == M_SKIN && g_mode < 0.5) {
+            let seam_d = abs(abs(q.x) - 0.048);
+            let seam_y = smoothstep(-0.045, -0.015, q.y) * (1.0 - smoothstep(0.025, 0.05, q.y));
+            let seam_z = smoothstep(0.18, 0.24, q.z);
+            let tuck = (1.0 - smoothstep(0.001, 0.005, seam_d)) * seam_y * seam_z;
+            alb *= 1.0 - 0.10 * tuck;
         }
+    } else if (is_shirt) {
+        if (g_plaid > 0.5) {
+            alb = flannelPlaid(q.xy, alb);
+        }
+        // fine cotton/oxford weave: high-frequency orthogonal threads + subtle slub, no checkerboard
+        let wx = sin(q.x * 520.0 + q.y * 18.0) * 0.5 + 0.5;
+        let wy = sin(q.y * 520.0 - q.x * 18.0) * 0.5 + 0.5;
+        let slub = (vnoise(q * vec3f(26.0, 140.0, 26.0)) - 0.5) * 0.05;
+        let weave = ((wx + wy - 1.0) * 0.032) * aa_weave;
+        let cloth_mottle = (vnoise(q * 22.0) - 0.5) * 0.07 + slub;
+        alb *= 1.0 + weave + cloth_mottle;
+        // subtle drape folds across chest & side torso
+        let fold = sin(q.x * 13.0 + vnoise(q * 5.0) * 2.4) * smoothstep(-0.9, -0.2, q.y);
+        alb *= 1.0 + 0.045 * fold;
+        let bn = (vec3f(wx - 0.5, wy - 0.5, 0.0) * 0.06) * aa_weave;
+        let bd = vec3f(vnoise(q * 8.0 + vec3f(1.3, 0.0, 0.0)), vnoise(q * 8.0 + vec3f(0.0, 2.7, 0.0)), 0.0) - vec3f(0.5, 0.5, 0.0);
+        n = normalize(n + bn + 0.10 * bd);
+        // crisp dashed topstitching along the placket edges (shirt-local x ~= +/-0.052)
+        let sp = rotY(p, -g_yaw);
+        let pl_edge = (1.0 - smoothstep(0.002, 0.006, abs(abs(sp.x) - 0.050)))
+                    * smoothstep(-0.62, -0.58, sp.y) * (1.0 - smoothstep(-0.18, -0.15, sp.y))
+                    * smoothstep(0.35, 0.37, sp.z);
+        let dash = smoothstep(0.35, 0.55, sin(sp.y * 190.0));
+        alb = mix(alb, alb * 1.38 + vec3f(0.04), pl_edge * dash * 0.55);
+    } else if (is_mouth) {
+        // dark flocked velvet/felt mouth plate & felt tongue: fine matte fuzz only, no coarse bumps
+        let fq = q * 160.0;
+        let flock = (vnoise(fq) - 0.5) * aa_fine;
+        alb *= 1.0 + 0.08 * flock;
+        // subtle darkening deeper toward the hinge so the cavity recedes naturally
+        alb *= mix(0.18, 1.0, smoothstep(HINGE.z, 0.21, q.z));
+    } else if (long_fiber) {
+        // directional combed locks for long felt hair / wizard hair & beard
+        let clump = vnoise(q * vec3f(48.0, 8.0, 48.0));
+        let strand = vnoise(q * vec3f(185.0, 18.0, 185.0));
+        let fine = (vnoise(q * vec3f(300.0, 32.0, 300.0)) - 0.5) * aa_strand;
+        alb *= 0.62 + 0.36 * clump + 0.28 * strand + 0.16 * fine;
+        n = normalize(n + 0.24 * (strand - 0.5) * vec3f(1.0, 0.12, 0.45) * aa_fine
+                        + 0.12 * (clump - 0.5) * vec3f(1.0, 0.18, 0.35));
+    } else if (felt && !scalp && !short_beard) {
+        // remaining felt props (hat, lips): soft pile + gentle normal bump
+        let fq = q * 150.0;
+        let pile = (vnoise(fq) - 0.5) * aa_fine;
+        alb *= 0.92 + 0.16 * pile + 0.10 * vnoise(q * 34.0);
+        let b = (vec3f(vnoise(fq + vec3f(7.1, 0.0, 0.0)), vnoise(fq + vec3f(0.0, 3.7, 0.0)),
+                       vnoise(fq + vec3f(0.0, 0.0, 5.3))) - vec3f(0.5)) * aa_fine;
+        n = normalize(n + 0.24 * b);
     }
+
     if (scalp) {
         let along = q.y * 0.50 + q.z * -0.85;
-        let strand = vnoise(vec3f(q.x * 90.0, along * 16.0, q.z * 9.0));
-        let strand2 = vnoise(vec3f(q.x * 170.0, along * 30.0, q.y * 11.0));
-        alb *= 0.42 + 0.62 * strand + 0.20 * strand2;
+        let clump = vnoise(vec3f(q.x * 38.0, along * 8.0, q.z * 6.0));
+        let strand = vnoise(vec3f(q.x * 95.0, along * 16.0, q.z * 9.0));
+        let strand2 = (vnoise(vec3f(q.x * 185.0, along * 32.0, q.y * 12.0)) - 0.5) * aa_strand;
+        alb *= 0.40 + 0.22 * clump + 0.52 * strand + 0.24 * strand2;
         // salt-and-pepper: gray mixed through the brown, heavier at the temples and hairline
         let pepper = smoothstep(0.32, 0.72, vnoise(q * vec3f(14.0, 4.0, 14.0)));
         let temple = smoothstep(0.06, 0.16, abs(q.x));
         let rim = (1.0 - smoothstep(0.20, 0.30, q.y)) * smoothstep(0.04, 0.16, q.z);
         alb = mix(alb, alb * vec3f(0.55, 0.55, 0.58) + vec3f(0.22), 0.46 * pepper + 0.42 * temple + 0.14 * rim);
-        n = normalize(n + 0.30 * (strand - 0.5) * vec3f(1.0, 0.15, 0.22));
+        n = normalize(n + (0.30 * (strand - 0.5) + 0.16 * (clump - 0.5)) * vec3f(1.0, 0.15, 0.22));
     }
     if (short_beard) {
-        let strand = vnoise(vec3f(q.x * 110.0, q.y * 10.0, q.z * 14.0));
-        let strand2 = vnoise(vec3f(q.x * 200.0, q.y * 22.0, q.z * 9.0));
-        alb *= 0.55 + 0.52 * strand + 0.16 * strand2;
+        let clump = vnoise(vec3f(q.x * 46.0, q.y * 5.0, q.z * 8.0));
+        let strand = vnoise(vec3f(q.x * 115.0, q.y * 10.0, q.z * 14.0));
+        let strand2 = (vnoise(vec3f(q.x * 220.0, q.y * 24.0, q.z * 10.0)) - 0.5) * aa_strand;
+        alb *= 0.52 + 0.22 * clump + 0.46 * strand + 0.22 * strand2;
         // silver mix, lighter toward the tip — gray named colour, not bleached white
         let hang = smoothstep(-0.28, -0.55, q.y);
         alb = mix(alb, alb * vec3f(0.90, 0.90, 0.94) + vec3f(0.12), 0.38 + 0.32 * hang);
-        n = normalize(n + 0.28 * (strand - 0.5) * vec3f(0.12, 1.0, 0.10));
+        // subtle darkening in deep crevices between locks near the chin root
+        alb *= mix(0.84, 1.04, clump);
+        n = normalize(n + (0.28 * (strand - 0.5) + 0.18 * (clump - 0.5)) * vec3f(0.12, 1.0, 0.10));
     }
     if (mat == M_BROW) {
-        alb *= 0.72 + 0.40 * vnoise(q * vec3f(36.0, 90.0, 36.0));
+        let bstroke = vnoise(q * vec3f(34.0, 96.0, 34.0));
+        alb *= 0.68 + 0.44 * bstroke;
+        n = normalize(n + 0.22 * (bstroke - 0.5) * vec3f(0.18, 1.0, 0.18) * aa_fine);
     }
-    if (mat == M_MOUTH || mat == M_TONGUE) {
-        // inside the mouth: darker the deeper toward the hinge, so the cavity recedes
-        alb *= mix(0.2, 1.0, smoothstep(HINGE.z, 0.2, q.z));
+    if (mat == M_PAD) {
+        // soft padded leatherette micro-grain on ear cushions
+        let lq = (vnoise(q * 210.0) - 0.5) * aa_strand;
+        alb *= 1.0 + 0.10 * lq;
+        n = normalize(n + 0.08 * lq * vec3f(1.0, 1.0, 0.5));
+    }
+    if (mat == M_BUTTON && g_mode > 0.5) {
+        // tiny X-stitch sewing thread in the centre of each shirt button
+        let sp = rotY(p, -g_yaw);
+        var bmin = 1e3;
+        for (var i = 0; i < 3; i++) {
+            let y = -0.26 - 0.15 * f32(i);
+            bmin = min(bmin, length(sp.xy - vec2f(0.0, y)));
+        }
+        let d1 = abs(sp.x - (sp.y + 0.26)) ;
+        let d2 = abs(sp.x + (sp.y + 0.26)) ;
+        let thread = (1.0 - smoothstep(0.004, 0.009, bmin)) * (1.0 - smoothstep(0.001, 0.004, min(d1, d2)));
+        alb = mix(alb, alb * 0.42, thread * 0.7);
     }
     if (mat == M_EYE) {
         let side = select(-1.0, 1.0, q.x > 0.0);
         let qu = HINGE + rotX(q - HINGE, UP_ANG * g_mouth * smileUpper());
-        let dir = normalize(qu - vec3f(EYE_C.x * side, EYE_C.y, EYE_C.z));
+        let ec = vec3f(EYE_C.x * side, EYE_C.y, EYE_C.z);
+        let dir = normalize(qu - ec);
         let gz = normalize(vec3f(g_gaze.x * 0.45, -g_gaze.y * 0.35, 1.0));
         let k = dot(dir, gz);
-        alb = mix(alb, vec3f(0.012), smoothstep(0.935, 0.945, k));
+        // subtle warm-gray sclera edge shading + soft contact shadow right under the lid rim
+        let rim_ao = smoothstep(0.25, 0.78, dir.z);
+        let lid_edge = EYE_C.y + (1.0 - 2.0 * g_lid) * EYE_R;
+        let under_lid = smoothstep(-0.002, 0.018, lid_edge - qu.y);
+        alb *= mix(0.76, 1.0, rim_ao) * mix(1.0, 0.78, under_lid);
+        // slightly softer anti-aliased edge on the felt/painted-on pupil disk
+        alb = mix(alb, vec3f(0.012), smoothstep(0.933, 0.947, k));
     }
     if (mat == M_SKIN && g_closed > 0.5 && g_mode < 0.5) {
         // closed mouth: a stitched line along the hinge curve (bent by smile/frown via mouthDroop)
         let line = HINGE.y - mouthDroop() * q.x * q.x;
         let lm = (1.0 - smoothstep(0.0025, 0.0055, abs(q.y - line))) *
                  (1.0 - smoothstep(0.10, 0.12, abs(q.x))) * smoothstep(0.12, 0.17, q.z);
-        alb *= 1.0 - 0.8 * lm;
+        alb *= 1.0 - 0.82 * lm;
     }
     if (mat == M_LIP && g_closed > 0.5 && g_mode < 0.5) {
         // seam parting the upper and lower lip of a closed mouth
         let line = HINGE.y - mouthDroop() * q.x * q.x;
         let seam = (1.0 - smoothstep(0.004, 0.009, abs(q.y - line))) * (1.0 - smoothstep(0.09, 0.11, abs(q.x)));
-        alb *= 1.0 - 0.55 * seam;
+        alb *= 1.0 - 0.58 * seam;
     }
-    let L = normalize(vec3f(-0.35, 0.55, 0.76));
-    let diff = max((dot(n, L) + 0.3) / 1.3, 0.0);
-    let sh = softShadow(p + n * 0.004, L);
-    let ao = ambientOcc(p, n);
+
+    let L = normalize(vec3f(g_lx, 0.55, 0.76));
+    let H = normalize(L + v);
+    let ndl_raw = dot(n, L);
+    let ndl = max(ndl_raw, 0.0);
+    let ndv = max(dot(n, v), 0.0);
+    let ndh = max(dot(n, H), 0.0);
+    // fleece/foam scatters light softly around the terminator
+    let wrap = select(0.30, 0.36, is_skin);
+    let diff = max((ndl_raw + wrap) / (1.0 + wrap), 0.0);
+    let sh = softShadow(p + n_geom * 0.004, L);
+    let ao = ambientOcc(p, n_geom);
     let sky = 0.55 + 0.45 * n.y;
     // exposure: a front-lit face lands near its albedo (brighter clips skin red = "hot plastic")
-    var col = alb * (0.88 * diff * mix(0.35, 1.0, sh) * vec3f(1.0, 0.97, 0.92) +
-                     0.3 * ao * sky * vec3f(0.85, 0.9, 1.0) + 0.05 * ao);
-    let ndv = max(dot(n, v), 0.0);
+    var col = alb * (0.86 * diff * mix(0.34, 1.0, sh) * g_ltint +
+                     0.30 * ao * sky * g_atint + 0.05 * ao);
+
+    // subtle subsurface warmth right across the shadow terminator of thick fleece/foam skin
+    if (is_skin) {
+        let sss = pow(clamp(1.0 - abs(ndl_raw + 0.08), 0.0, 1.0), 3.0) * smoothstep(-0.35, 0.2, ndl_raw);
+        col += alb * vec3f(0.18, 0.06, 0.025) * sss * mix(0.4, 1.0, sh) * ao;
+    }
+
     if (scalp) {
-        // Kajiya-Kay sheen along the comb-back; slicked hair, not felt pile
+        // dual-lobe Kajiya-Kay sheen along the comb-back; slicked hair, not felt pile
         let T = normalize(vec3f(0.10 * sign(q.x), 0.50, -0.85));
         let tl = dot(T, L);
         let tv = dot(T, v);
         let sinL = sqrt(max(1.0 - tl * tl, 0.0));
         let sinV = sqrt(max(1.0 - tv * tv, 0.0));
-        let kk = pow(max(sinL * sinV - tl * tv, 0.0), 22.0);
-        col += 0.08 * kk * sh * mix(alb, vec3f(0.72, 0.70, 0.68), 0.25);
+        let kk1 = pow(max(sinL * sinV - tl * tv, 0.0), 26.0);
+        let kk2 = pow(max(sinL * sinV - tl * tv, 0.0), 9.0);
+        col += (0.09 * kk1 * mix(alb, vec3f(0.76, 0.74, 0.72), 0.35)
+              + 0.04 * kk2 * alb) * sh;
     } else if (short_beard) {
         let T = normalize(vec3f(0.05 * sign(q.x), -0.95, 0.10));
         let tl = dot(T, L);
         let tv = dot(T, v);
         let sinL = sqrt(max(1.0 - tl * tl, 0.0));
         let sinV = sqrt(max(1.0 - tv * tv, 0.0));
-        let kk = pow(max(sinL * sinV - tl * tv, 0.0), 18.0);
-        col += 0.07 * kk * sh * mix(alb, vec3f(0.86, 0.86, 0.90), 0.30);
+        let kk1 = pow(max(sinL * sinV - tl * tv, 0.0), 20.0);
+        let kk2 = pow(max(sinL * sinV - tl * tv, 0.0), 8.0);
+        col += (0.08 * kk1 * mix(alb, vec3f(0.88, 0.88, 0.92), 0.32)
+              + 0.03 * kk2 * alb) * sh;
         // hanging strands sit in the chin's shadow; extra fill keeps them silver, not felt-gray
-        col += 0.16 * alb * ao;
+        col += 0.18 * alb * ao;
     } else if (felt) {
-        // velvet sheen: fibers catch light at grazing angles; no mirror highlight
-        col += pow(1.0 - ndv, 2.5) * 0.4 * (alb * 0.7 + vec3f(0.05)) * ao;
+        // Charlie microfiber velvet sheen + soft ambient grazing rim (no mirror highlight)
+        let cs = charlieSheen(ndh, ndl, ndv, select(0.55, 0.62, is_mouth));
+        let rim = pow(1.0 - ndv, 2.8);
+        let sheen_amt = select(0.18, 0.10, is_mouth);
+        let rim_amt = select(0.28, 0.12, is_mouth);
+        col += (cs * sheen_amt * g_ltint * mix(0.35, 1.0, sh) + rim * rim_amt * g_atint)
+             * (alb * 0.68 + vec3f(0.035)) * ao;
+    } else if (mat == M_EYE) {
+        // ping-pong / glossy acrylic eye: crisp softbox window catchlight + subtle fresnel
+        let r = reflect(rd, n);
+        let win = windowCatchlight(r, L);
+        let fres = 0.04 + 0.30 * pow(1.0 - ndv, 4.0);
+        col += (0.75 * win * mix(0.65, 1.0, sh) + fres * 0.14 * g_atint) * g_ltint;
+    } else if (mat == M_GLASS) {
+        // satin acetate glasses frame: softer broader highlight + subtle fresnel edge
+        let r = reflect(rd, n);
+        let win = windowCatchlight(r, L);
+        let sp = pow(max(dot(r, L), 0.0), 22.0);
+        let fres = pow(1.0 - ndv, 4.0);
+        col += (0.16 * sp + 0.12 * win) * sh * g_ltint + 0.08 * fres * g_atint;
     } else {
-        let sp = pow(max(dot(reflect(-L, n), v), 0.0), 36.0);
-        let ks = select(0.18, 0.55, mat == M_EYE);
-        col += ks * sp * sh;
+        // headphones & buttons/enamel
+        let sp = pow(max(dot(reflect(-L, n), v), 0.0), 34.0);
+        col += 0.18 * sp * sh * g_ltint;
     }
     return col;
 }
@@ -875,6 +1058,10 @@ fn fs(@builtin(position) fc: vec4f) -> @location(0) vec4f {
     g_hat = P.v[11].z;
     g_longbeard = P.v[11].w;
     g_teeth = P.v[3].w;
+    g_ltint = P.v[14].xyz;
+    g_lx = P.v[14].w;
+    g_atint = P.v[15].xyz;
+    g_plaid = P.v[15].w;
     g_closed = P.v[7].y;
     let F = P.v[7].z;
     let fuzz = P.v[7].w;
@@ -932,23 +1119,23 @@ fn fs(@builtin(position) fc: vec4f) -> @location(0) vec4f {
             let k = clamp(vec3f(abs(hue - 3.0) - 1.0, 2.0 - abs(hue - 2.0), 2.0 - abs(hue - 4.0)), vec3f(0.0), vec3f(1.0));
             return vec4f(k * (0.5 + 0.5 * dot(normalAt(p), normalize(vec3f(-0.35, 0.55, 0.76)))), 1.0);
         }
-        let col = shade(p, rd, map(p).y);
+        let col = shade(p, rd, map(p).y, t);
         return vec4f(pow(clamp(col, vec3f(0.0), vec3f(1.0)), vec3f(1.0 / 2.2)), 1.0);
     }
-    // near miss: fleece fibers standing off the surface make a soft, broken halo
+    // near miss: backlit fleece fibers standing off the surface make a soft, wispy halo
     if (minD < fuzz) {
         let p = ro + rd * tMin;
         let mat = map(p).y;
-        if (!isFelt(mat)) {
+        if (!isFelt(mat) || mat == M_MOUTH || mat == M_TONGUE) {
             return vec4f(0.0);
         }
-        let n = vnoise(p * 420.0) * 0.7 + vnoise(p * 140.0) * 0.5;
-        let a = clamp((1.0 - minD / fuzz) * n * 1.2, 0.0, 1.0);
+        let n = vnoise(p * 340.0) * 0.55 + vnoise(p * 125.0) * 0.45;
+        let a = clamp(pow(1.0 - minD / fuzz, 1.35) * (0.45 + 0.95 * n), 0.0, 1.0);
         if (P.v[11].x > 2.5) {
             // debug view 3: ids on the halo too. Felt albedo (gray hair red ≈ 128) aliased as M_MOUTH.
             return vec4f(mat * 16.0 / 255.0 * a, 0.0, 0.0, a);
         }
-        let col = shade(p, rd, mat);
+        let col = shade(p, rd, mat, tMin) * 1.12 + g_atint * 0.04;
         return vec4f(pow(clamp(col, vec3f(0.0), vec3f(1.0)), vec3f(1.0 / 2.2)) * a, a);
     }
     return vec4f(0.0);

@@ -505,7 +505,7 @@ def warp_roi(M, src_shape, frame_shape, pad=2):
     return x0, y0, x1, y1, Mr
 
 
-def composite(frame, canvas, alpha, M):
+def composite(frame, canvas, alpha, M, matcher=None):
     """Warp + blend only inside the head's bounding box (not the whole frame)."""
     x0, y0, x1, y1, Mr = warp_roi(M, canvas.shape, frame.shape)
     if x1 <= x0 or y1 <= y0:
@@ -513,8 +513,134 @@ def composite(frame, canvas, alpha, M):
     size = (x1 - x0, y1 - y0)
     pc = cv2.warpAffine(canvas, Mr, size, flags=cv2.INTER_LINEAR, borderValue=0)
     pa = cv2.warpAffine(alpha, Mr, size, flags=cv2.INTER_LINEAR, borderValue=0)
+    if matcher is not None:
+        pc = matcher.match(pc, pa)
     frame[y0:y1, x0:x1] = cv2.blendLinear(pc, frame[y0:y1, x0:x1], pa, 1.0 - pa)
     return frame
+
+
+class CameraMatch:
+    """Lightweight live camera matching: estimates room white-balance, ambient/key tint, rough
+    horizontal light direction, and webcam luminance grain so the puppet blends into the room."""
+
+    def __init__(self, every=15):
+        self.every = every
+        self.n = 0
+        self.light_tint = np.array((1.0, 0.97, 0.92), np.float32)
+        self.ambient_tint = np.array((0.85, 0.90, 1.0), np.float32)
+        self.light_dir_x = -0.35
+        self.gain_bgr = np.ones(3, np.float32)
+        self.grain = 0.0
+        self.soft = 0.0
+        self._last_pushed = None
+        self._rng = np.random.default_rng(7)
+        # pre-built zero-mean Gaussian grain tiles stored as +/- uint8 BGR offsets (zero-copy slices)
+        g = self._rng.normal(0.0, 1.0, (256, 256))
+        pos = np.clip(g * 4.0, 0, 255).astype(np.uint8)
+        neg = np.clip(-g * 4.0, 0, 255).astype(np.uint8)
+        self._gpos = np.tile(np.repeat(pos[..., None], 3, axis=2), (4, 4, 1))
+        self._gneg = np.tile(np.repeat(neg[..., None], 3, axis=2), (4, 4, 1))
+
+    @staticmethod
+    def _norm_tint(rgb):
+        m = float(max(rgb.mean(), 1e-3))
+        return np.clip(rgb / m, 0.82, 1.18)
+
+    def update(self, frame, person=None):
+        """Sample quarter-res room statistics every `every` frames."""
+        self.n += 1
+        if self.n != 1 and self.n % self.every != 0:
+            return
+        h, w = frame.shape[:2]
+        qw, qh = max(16, w // 4), max(16, h // 4)
+        fq = cv2.resize(frame, (qw, qh), interpolation=cv2.INTER_AREA).astype(np.float32)
+        if person is not None:
+            pq = cv2.resize(person, (qw, qh), interpolation=cv2.INTER_AREA)
+            bg = pq < 0.05
+        else:
+            bg = np.zeros((qh, qw), bool)
+            bw = max(2, qw // 6)
+            bg[:, :bw] = True
+            bg[:, -bw:] = True
+            bg[:max(2, qh // 6), :] = True
+        if bg.sum() < 120:
+            return
+        px = fq[bg]                                       # BGR
+        bgr_mean = px.mean(0)
+        # exposure/white-balance nudge applied on composite (clamped so colored walls stay natural)
+        gray = float(max(bgr_mean.mean(), 1.0))
+        wb = np.clip(bgr_mean / gray, 0.90, 1.10)
+        # gentle exposure pull toward room luminance (128 = neutral reference)
+        exp = float(np.clip((gray / 128.0) ** 0.25, 0.90, 1.10))
+        target_gain = np.clip(wb * exp, 0.88, 1.12)
+        # linear RGB tints for the shader (ambient = room mean, key = brighter upper quartile)
+        lum = px.mean(1)
+        bright = px[lum >= np.percentile(lum, 80)]
+        amb_rgb = self._norm_tint((bgr_mean[::-1] / 255.0) ** 2.2)
+        key_rgb = self._norm_tint(((bright.mean(0)[::-1] if len(bright) else bgr_mean[::-1]) / 255.0) ** 2.2)
+        # horizontal light direction from left vs right third luminance
+        third = max(1, qw // 3)
+        l_lum = float(fq[:, :third].mean())
+        r_lum = float(fq[:, -third:].mean())
+        dir_x = float(np.clip((r_lum - l_lum) / max(r_lum + l_lum, 20.0) * 1.8, -0.65, 0.65))
+        # high-pass luminance grain on clear background pixels
+        gray_q = cv2.cvtColor(fq.astype(np.uint8), cv2.COLOR_BGR2GRAY).astype(np.float32)
+        hp = gray_q - cv2.GaussianBlur(gray_q, (3, 3), 0)
+        grain = float(np.clip(np.std(hp[bg]) * 0.65, 0.0, 2.8))
+        # slight softness blend when webcam detail looks compressed/soft
+        lap_var = float(cv2.Laplacian(gray_q, cv2.CV_32F).var())
+        soft = float(np.clip((90.0 - lap_var) / 90.0 * 0.16, 0.0, 0.16))
+
+        a = 0.22 if self.n > 1 else 1.0
+        self.gain_bgr = (1 - a) * self.gain_bgr + a * target_gain
+        self.ambient_tint = (1 - a) * self.ambient_tint + a * (amb_rgb * np.array((0.92, 0.96, 1.02), np.float32))
+        self.light_tint = (1 - a) * self.light_tint + a * (key_rgb * np.array((1.0, 0.98, 0.94), np.float32))
+        self.light_dir_x = (1 - a) * self.light_dir_x + a * dir_x
+        self.grain = (1 - a) * self.grain + a * grain
+        self.soft = (1 - a) * self.soft + a * soft
+
+    def light_changed(self, tol=0.07):
+        """True if smoothed room light shifted enough to justify re-rendering the puppet."""
+        cur = (float(self.light_tint[0]), float(self.light_tint[1]), float(self.light_tint[2]),
+               float(self.ambient_tint[0]), float(self.ambient_tint[1]), float(self.ambient_tint[2]),
+               float(self.light_dir_x))
+        if self._last_pushed is None:
+            return True
+        return max(abs(a - b) for a, b in zip(cur, self._last_pushed)) > tol
+
+    def mark_pushed(self):
+        self._last_pushed = (float(self.light_tint[0]), float(self.light_tint[1]), float(self.light_tint[2]),
+                             float(self.ambient_tint[0]), float(self.ambient_tint[1]), float(self.ambient_tint[2]),
+                             float(self.light_dir_x))
+
+    def shader_light(self):
+        return (tuple(float(x) for x in self.light_tint),
+                tuple(float(x) for x in self.ambient_tint),
+                float(self.light_dir_x))
+
+    def _grain_tile(self, arr, h, w, oy, ox):
+        if oy + h <= arr.shape[0] and ox + w <= arr.shape[1]:
+            return arr[oy:oy + h, ox:ox + w]
+        rh, rw = (h + oy + arr.shape[0] - 1) // arr.shape[0], (w + ox + arr.shape[1] - 1) // arr.shape[1]
+        return np.tile(arr, (rh, rw, 1))[oy:oy + h, ox:ox + w]
+
+    def match(self, bgr, alpha):
+        """Apply gentle WB/exposure, micro-softness, and tileable webcam grain to a puppet ROI."""
+        out = bgr
+        if self.soft > 0.02:
+            blurred = cv2.GaussianBlur(out, (3, 3), 0)
+            out = cv2.addWeighted(out, 1.0 - self.soft, blurred, self.soft, 0.0)
+        g = self.gain_bgr
+        out = cv2.multiply(out, (float(g[0]), float(g[1]), float(g[2]), 0.0))
+        if self.grain > 0.35:
+            h, w = out.shape[:2]
+            oy = int(self._rng.integers(0, 256))
+            ox = int(self._rng.integers(0, 256))
+            s = float(self.grain / 4.0)
+            gp = self._grain_tile(self._gpos, h, w, oy, ox)
+            gn = self._grain_tile(self._gneg, h, w, oy, ox)
+            out = cv2.subtract(cv2.addWeighted(out, 1.0, gp, s, 0.0), cv2.multiply(gn, s))
+        return out
 
 
 # ---------------------------------------------------------------- background workers
@@ -613,6 +739,8 @@ def main():
     ap.add_argument("--body-size", type=float, default=0.85, help="body size relative to the head")
     ap.add_argument("--no-headphones", action="store_true")
     ap.add_argument("--no-erase", action="store_true", help="don't remove you from the video")
+    ap.add_argument("--no-match", action="store_true",
+                    help="disable live room lighting, white-balance, softness, and grain matching")
     ap.add_argument("--lift", type=float, default=0.15, help="raise puppet, fraction of face height")
     ap.add_argument("--pez", type=float, default=None,
                     help="head squareness 0 (oval) .. 1 (Pez block); default 0.35 (stuffed bag); "
@@ -654,6 +782,7 @@ def main():
             print(f"style ({args.style}): {puppet_style.summary(style)}")
     cfg = {"skin": SKIN[args.skin], "glasses": not args.no_glasses,
            "long": float(np.clip(args.long, 0, 1.2)), "shirt": SHIRT[args.shirt],
+           "shirt_plaid": args.shirt == "plaid-gray",
            "pez": float(np.clip(0.35 if args.pez is None else args.pez, 0, 1)),
            "shoulders": float(np.clip(args.shoulders, 0.5, 1.2)),
            "headphones": not args.no_headphones, "hairline": args.hairline,
@@ -766,6 +895,7 @@ def main():
     # second on its own worker (~90 ms) or the erased silhouette shows a shifted room (a "ghost")
     aligner, align_job, frame_i = ThreadPoolExecutor(1), None, 0
     seg_job, seg_last = None, None
+    matcher = None if args.no_match else CameraMatch()
     # auto-style samples near-frontal frames during calibration (needs the segmenter's class map)
     can_style = not args.no_auto_style and segmenter is not None
     styling, style_samples = can_style and style is None, []
@@ -834,6 +964,7 @@ def main():
                 if (sampling and res.face_landmarks and seg_last is not None and seg_last[2] == ts
                         and seg_last[1] is not None and puppet_style.frontal(res.face_landmarks[0], w, h)):
                     style_samples.append(puppet_style.sample(frame, res.face_landmarks[0], seg_last[1]))
+                person_cur = None
                 if erasing:
                     conf = seg_last[0] if seg_last is not None else None
                     if conf is not None:
@@ -842,7 +973,7 @@ def main():
                             xs = [q.x * w for q in res.face_landmarks[0]]
                             ys = [q.y * h for q in res.face_landmarks[0]]
                             box = (min(xs), min(ys), max(xs), max(ys))
-                        person = eraser.person_mask(conf, box)
+                        person_cur = eraser.person_mask(conf, box)
                         if align_job is not None and align_job.done():
                             fit, align_job = align_job.result(), None
                             status = eraser.update(fit)
@@ -853,8 +984,13 @@ def main():
                                       "erase is off. Run with --preview, press b, step out of frame")
                         # first check ~5 frames in, so a plate from another desk is caught within ~1 s
                         if align_job is None and frame_i % 30 == 5:
-                            align_job = aligner.submit(eraser.align, frame.copy(), person.copy())
-                        frame = eraser.apply(frame, person)
+                            align_job = aligner.submit(eraser.align, frame.copy(), person_cur.copy())
+                if matcher is not None:
+                    matcher.update(frame, person_cur)
+                if erasing and person_cur is not None:
+                    frame = eraser.apply(frame, person_cur)
+                    prof.lap("erase")
+                elif erasing:
                     prof.lap("erase")
 
                 if res.face_landmarks:
@@ -902,6 +1038,13 @@ def main():
                     # the head renders on the worker; until a new one lands, reuse the last one
                     if pending is not None and pending.done():
                         head_cache, pending = pending.result(), None
+                    if matcher is not None and matcher.light_changed():
+                        lt, at, lx = matcher.shader_light()
+                        renderer.submit(gpu.set_light, lt, at, lx)
+                        matcher.mark_pushed()
+                        head_key = None
+                        if body is not None:
+                            body["key"] = None
                     if pending is None and (head_key is None or np.max(np.abs(key - head_key)) >= 1.0):
                         head_key, pending = key, renderer.submit(gpu.head, st)
                         prof.lap("submit")
@@ -950,10 +1093,12 @@ def main():
                         pos = np.array((head_c[0] + dx, head_c[1] + dy))
                         body["pos"] = pos
                         bx0, by0 = int(pos[0] - ox), int(pos[1] - oy)
+                        if matcher is not None:
+                            fc = matcher.match(fc, fa)
                         blit(frame, fc, fa, bx0, by0)                       # torso + neck, one 3-D render
                         cast_head_shadow(frame, alpha, M, fa, bx0, by0, fh * args.scale)
                     prof.lap("body")
-                    frame = composite(frame, canvas, alpha, M)
+                    frame = composite(frame, canvas, alpha, M, matcher)
                     prof.lap("composite")
                 vcam.send(frame)
                 prof.lap("send")
