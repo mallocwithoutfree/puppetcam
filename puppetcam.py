@@ -741,6 +741,8 @@ def main():
     ap.add_argument("--no-erase", action="store_true", help="don't remove you from the video")
     ap.add_argument("--no-match", action="store_true",
                     help="disable live room lighting, white-balance, softness, and grain matching")
+    ap.add_argument("--renderer", choices=("mesh", "sdf"), default="mesh",
+                    help="3D renderer: mesh (sculpted foam + 16-shell fleece fur + wispy hair cards, default) or sdf (legacy raymarcher)")
     ap.add_argument("--lift", type=float, default=0.15, help="raise puppet, fraction of face height")
     ap.add_argument("--pez", type=float, default=None,
                     help="head squareness 0 (oval) .. 1 (Pez block); default 0.35 (stuffed bag); "
@@ -890,7 +892,11 @@ def main():
         grabber.start()
     # the GPU puppet lives on one worker thread: created there, and every head/body render runs there
     renderer, pending, body_job = ThreadPoolExecutor(1), None, None
-    gpu = renderer.submit(GpuPuppet, cfg, S, PADT, OUT_H, MOUTH_OPEN).result()
+    if args.renderer == "mesh":
+        from puppet_mesh_gpu import MeshPuppet
+        gpu = renderer.submit(MeshPuppet, cfg, S, PADT, OUT_H, MOUTH_OPEN).result()
+    else:
+        gpu = renderer.submit(GpuPuppet, cfg, S, PADT, OUT_H, MOUTH_OPEN).result()
     # the camera can be bumped or tilted after the plate is captured; re-fit the plate about once a
     # second on its own worker (~90 ms) or the erased silhouette shows a shifted room (a "ghost")
     aligner, align_job, frame_i = ThreadPoolExecutor(1), None, 0

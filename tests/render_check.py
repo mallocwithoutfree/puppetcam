@@ -480,11 +480,11 @@ def check_vulcan(r):
 
     ion, hon = idmap(on, state())
     ioff, hoff = idmap(off, state())
-    # ears: skin fills the ear-tip region (narrow bands just outside the head centre, upper-mid rows)
-    # that is hair or background on the bare head
+    # ears: skin fills the pointed ear-tip region (upper-mid rows above the round ear lobes)
+    # that is hair or background on the default head
     reg = np.zeros((p.OUT_H, p.S), bool)
-    reg[195:320, 95:135] = True
-    reg[195:320, 377:417] = True
+    reg[195:275, 95:135] = True
+    reg[195:275, 377:417] = True
     ear = int(((ion == M_SKIN) & hon & reg).sum()) - int(((ioff == M_SKIN) & hoff & reg).sum())
 
     def brow_mean(idm, h):                                 # mean row of the brow pixels

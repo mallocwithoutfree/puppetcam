@@ -14,7 +14,10 @@ import cv2
 import numpy as np
 import wgpu
 
+from puppet_tex import build_goatee_strands, build_scalp_strands, make_fleece_mips
+
 SHADER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "puppet.wgsl")
+HAIR_SHADER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hair.wgsl")
 F_HEAD = 3.0                          # camera distance in head units (mild perspective)
 HINGE = np.array((0.0, -0.165, -0.06))
 UP_ANG = 0.48                         # must match puppet.wgsl
@@ -50,6 +53,22 @@ class GpuPuppet:
         self.dev = adapter.request_device_sync()
         with open(SHADER) as f:
             mod = self.dev.create_shader_module(code=f.read())
+        # seamless mipmapped 512x512 Antron-fleece texture (sharp fiber loops, zero cork mottle)
+        mips = make_fleece_mips(512)
+        self.fleece_tex = self.dev.create_texture(
+            size=(512, 512, 1), mip_level_count=len(mips),
+            format=wgpu.TextureFormat.rgba8unorm,
+            usage=wgpu.TextureUsage.TEXTURE_BINDING | wgpu.TextureUsage.COPY_DST)
+        for lvl, m in enumerate(mips):
+            sz = m.shape[0]
+            self.dev.queue.write_texture(
+                {"texture": self.fleece_tex, "mip_level": lvl, "origin": (0, 0, 0)},
+                m.tobytes(),
+                {"offset": 0, "bytes_per_row": sz * 4, "rows_per_image": sz},
+                (sz, sz, 1))
+        self.fleece_samp = self.dev.create_sampler(
+            address_mode_u="repeat", address_mode_v="repeat",
+            mag_filter="linear", min_filter="linear", mipmap_filter="linear")
         self.ubuf = self.dev.create_buffer(size=16 * 16, usage=wgpu.BufferUsage.UNIFORM | wgpu.BufferUsage.COPY_DST)
         self.pipe = self.dev.create_render_pipeline(
             layout="auto",
@@ -57,8 +76,50 @@ class GpuPuppet:
             fragment={"module": mod, "entry_point": "fs",
                       "targets": [{"format": wgpu.TextureFormat.rgba8unorm}]},
             primitive={"topology": wgpu.PrimitiveTopology.triangle_list})
-        self.bind = self.dev.create_bind_group(layout=self.pipe.get_bind_group_layout(0),
-                                               entries=[{"binding": 0, "resource": {"buffer": self.ubuf}}])
+        self.bind = self.dev.create_bind_group(
+            layout=self.pipe.get_bind_group_layout(0),
+            entries=[
+                {"binding": 0, "resource": {"buffer": self.ubuf}},
+                {"binding": 1, "resource": self.fleece_tex.create_view()},
+                {"binding": 2, "resource": self.fleece_samp},
+            ])
+        # alpha-blended 3D wispy hair & goatee strand pass (skips debug views & presets with long/full hair)
+        with open(HAIR_SHADER) as f:
+            hmod = self.dev.create_shader_module(code=f.read())
+        self.hair_pipe = self.dev.create_render_pipeline(
+            layout="auto",
+            vertex={
+                "module": hmod, "entry_point": "vs",
+                "buffers": [{
+                    "array_stride": 12 * 4,
+                    "step_mode": "vertex",
+                    "attributes": [
+                        {"format": "float32x3", "offset": 0, "shader_location": 0},
+                        {"format": "float32x3", "offset": 12, "shader_location": 1},
+                        {"format": "float32x3", "offset": 24, "shader_location": 2},
+                        {"format": "float32", "offset": 36, "shader_location": 3},
+                        {"format": "float32", "offset": 40, "shader_location": 4},
+                        {"format": "float32", "offset": 44, "shader_location": 5},
+                    ],
+                }],
+            },
+            fragment={
+                "module": hmod, "entry_point": "fs",
+                "targets": [{
+                    "format": wgpu.TextureFormat.rgba8unorm,
+                    "blend": {
+                        "color": {"src_factor": "one", "dst_factor": "one-minus-src-alpha", "operation": "add"},
+                        "alpha": {"src_factor": "one", "dst_factor": "one-minus-src-alpha", "operation": "add"},
+                    },
+                }],
+            },
+            primitive={"topology": wgpu.PrimitiveTopology.triangle_list, "cull_mode": "none"})
+        self.hair_bind = self.dev.create_bind_group(
+            layout=self.hair_pipe.get_bind_group_layout(0),
+            entries=[{"binding": 0, "resource": {"buffer": self.ubuf}}])
+        self.strand_buf = None
+        self.strand_count = 0
+        self._rebuild_strands()
         self.targets = {}
         self.debug_view = 0                   # diagnostics: 1 material false color, 2 depth, 3 material id
         # room lighting defaults (linear RGB key/ambient tints, horizontal key direction in -0.65..0.65)
@@ -106,16 +167,39 @@ class GpuPuppet:
         v[15] = (*self.ambient_tint, 1.0 if cfg.get("shirt_plaid") else 0.0)
         return v
 
+    def _rebuild_strands(self):
+        cfg = self.cfg
+        parts = []
+        # real wispy crown/temple strands for short-hair looks (not bob / wizard long hair / bald)
+        if not cfg.get("long_hair") and not cfg.get("wizard_hat") and cfg.get("hairline") != "bald":
+            parts.append(build_scalp_strands(cfg["hair"], cfg.get("hairline", "receding")))
+        # real wispy hanging goatee strands for default goatee (not full/long wizard beard)
+        if cfg.get("beard_on") and not cfg.get("full_beard") and not cfg.get("long_beard"):
+            parts.append(build_goatee_strands(cfg["beard"]))
+        if parts:
+            data = np.vstack([p for p in parts if len(p)]) if any(len(p) for p in parts) else np.zeros((0, 12), np.float32)
+        else:
+            data = np.zeros((0, 12), np.float32)
+        self.strand_count = len(data)
+        if self.strand_count:
+            raw = data.tobytes()
+            self.strand_buf = self.dev.create_buffer_with_data(data=raw, usage=wgpu.BufferUsage.VERTEX)
+        else:
+            self.strand_buf = None
+
     def set_cfg(self, cfg):
         """Swap the look (auto-style result); call on the render worker like every other render."""
         self.cfg = cfg
+        self._rebuild_strands()
 
-    def _draw(self, w, h, params):
+    def _draw(self, w, h, params, draw_strands=False):
         if (w, h) not in self.targets:
             self.targets[(w, h)] = self.dev.create_texture(
                 size=(w, h, 1), format=wgpu.TextureFormat.rgba8unorm,
                 usage=wgpu.TextureUsage.RENDER_ATTACHMENT | wgpu.TextureUsage.COPY_SRC)
         tex = self.targets[(w, h)]
+        if draw_strands:
+            params[10, 1] = float(h)          # neck_top lane is unused in head mode; passes target height to hair.wgsl
         self.dev.queue.write_buffer(self.ubuf, 0, params.tobytes())
         enc = self.dev.create_command_encoder()
         rp = enc.begin_render_pass(color_attachments=[{
@@ -124,6 +208,11 @@ class GpuPuppet:
         rp.set_pipeline(self.pipe)
         rp.set_bind_group(0, self.bind)
         rp.draw(3)
+        if draw_strands and self.debug_view == 0 and self.strand_buf is not None and self.strand_count:
+            rp.set_pipeline(self.hair_pipe)
+            rp.set_bind_group(0, self.hair_bind)
+            rp.set_vertex_buffer(0, self.strand_buf)
+            rp.draw(self.strand_count)
         rp.end()
         self.dev.queue.submit([enc.finish()])
         data = self.dev.queue.read_texture({"texture": tex, "origin": (0, 0, 0), "mip_level": 0},
@@ -158,7 +247,7 @@ class GpuPuppet:
         w, h = int(S * ss), int(self.out_h * ss)      # w stays a multiple of 64 for readback rows
         fuzz = 0.009
         extra = (F_HEAD, fuzz, S * ss, 0.5 * w, (0.40 * S + self.padt) * ss, 0.78)
-        rgba = self._draw(w, h, self._params(st, 0.0, extra))
+        rgba = self._draw(w, h, self._params(st, 0.0, extra), draw_strands=True)
         bgr, a = self._unpremultiply(rgba, (S, self.out_h))
         return bgr, a, self.nose_point(st)
 

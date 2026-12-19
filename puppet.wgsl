@@ -8,6 +8,44 @@
 
 struct Params { v: array<vec4f, 16> };
 @group(0) @binding(0) var<uniform> P: Params;
+@group(0) @binding(1) var fleece_tex: texture_2d<f32>;
+@group(0) @binding(2) var fleece_samp: sampler;
+
+// mipmapped triplanar Antron-fleece sample (explicit LOD via px_w -> branch-safe, zero shimmer)
+// returns: xy = tangent normal perturbation, z = micro-AO, w = subtle per-fiber albedo factor
+fn sampleFleece(q: vec3f, n: vec3f, scale: f32, px_w: f32) -> vec4f {
+    let lod = clamp(log2(max(px_w * scale * 512.0, 1.0)), 0.0, 6.0);
+    let an = abs(n);
+    let w = pow(an, vec3f(4.0));
+    let wn = w / max(w.x + w.y + w.z, 1e-4);
+    let sx = textureSampleLevel(fleece_tex, fleece_samp, q.zy * scale, lod);
+    let sy = textureSampleLevel(fleece_tex, fleece_samp, q.xz * scale, lod);
+    let sz = textureSampleLevel(fleece_tex, fleece_samp, q.xy * scale, lod);
+    let t = sx * wn.x + sy * wn.y + sz * wn.z;
+    // reconstruct world-space normal perturbation from the three axis projections
+    let dx = (sx.x - 0.5) * 2.0;
+    let dy = (sx.y - 0.5) * 2.0;
+    let nbx = vec3f(0.0, dy, dx) * wn.x;
+    let nby = vec3f((sy.x - 0.5) * 2.0, 0.0, (sy.y - 0.5) * 2.0) * wn.y;
+    let nbz = vec3f((sz.x - 0.5) * 2.0, (sz.y - 0.5) * 2.0, 0.0) * wn.z;
+    return vec4f(nbx + nby + nbz, t.z);
+}
+
+// returns (triplanar normal delta xyz, scalar micro-ao) plus writes albedo variation in separate call
+fn sampleFleeceFull(q: vec3f, n: vec3f, scale: f32, px_w: f32) -> mat2x4<f32> {
+    let lod = clamp(log2(max(px_w * scale * 512.0, 1.0)), 0.0, 6.0);
+    let an = abs(n);
+    let w = pow(an, vec3f(4.0));
+    let wn = w / max(w.x + w.y + w.z, 1e-4);
+    let sx = textureSampleLevel(fleece_tex, fleece_samp, q.zy * scale, lod);
+    let sy = textureSampleLevel(fleece_tex, fleece_samp, q.xz * scale, lod);
+    let sz = textureSampleLevel(fleece_tex, fleece_samp, q.xy * scale, lod);
+    let nbx = vec3f(0.0, (sx.y - 0.5) * 2.0, (sx.x - 0.5) * 2.0) * wn.x;
+    let nby = vec3f((sy.x - 0.5) * 2.0, 0.0, (sy.y - 0.5) * 2.0) * wn.y;
+    let nbz = vec3f((sz.x - 0.5) * 2.0, (sz.y - 0.5) * 2.0, 0.0) * wn.z;
+    let avg = sx * wn.x + sy * wn.y + sz * wn.z;
+    return mat2x4<f32>(vec4f(nbx + nby + nbz, 0.0), vec4f(avg.z, avg.w, 0.0, 0.0));
+}
 
 // decoded parameters (set once per fragment in fs)
 var<private> g_yaw: f32;
@@ -221,15 +259,15 @@ fn skull(q: vec3f) -> vec2f {
     d -= 0.010 * max(vnoise(q * vec3f(5.2, 4.1, 5.2)) - 0.30, 0.0);
     // brow fold: a rise in the bag; a glabella furrow between the brows (milder when female)
     d = smin(d, sdEllipsoid(q - vec3f(0.0, 0.142, 0.168), vec3f(0.17, 0.038, 0.044) * vec3f(1.0, 1.0 - 0.5 * g_female, 1.0 - 0.45 * g_female)), 0.05);
-    let furrow = (1.0 - smoothstep(0.012, 0.048, abs(q.x)))
-               * smoothstep(0.11, 0.14, q.y) * (1.0 - smoothstep(0.17, 0.20, q.y))
-               * smoothstep(0.12, 0.18, q.z) * (1.0 - 0.75 * g_female);
-    d += 0.013 * furrow;
-    // a shallow crease in the forehead felt, above the brows
-    let crease = (1.0 - smoothstep(0.05, 0.18, abs(q.x)))
-               * smoothstep(0.185, 0.205, q.y) * (1.0 - smoothstep(0.225, 0.250, q.y))
-               * smoothstep(0.10, 0.16, q.z) * (1.0 - g_female);
-    d += 0.007 * crease;
+    let furrow = (1.0 - smoothstep(0.010, 0.042, abs(q.x)))
+               * smoothstep(0.105, 0.135, q.y) * (1.0 - smoothstep(0.175, 0.205, q.y))
+               * smoothstep(0.12, 0.18, q.z) * (1.0 - 0.78 * g_female);
+    d += 0.017 * furrow;
+    // two gentle forehead worry creases above the brows (sculpted foam character)
+    let fmask = (1.0 - smoothstep(0.06, 0.17, abs(q.x))) * smoothstep(0.10, 0.16, q.z) * (1.0 - g_female);
+    let crease1 = smoothstep(0.184, 0.197, q.y) * (1.0 - smoothstep(0.204, 0.218, q.y));
+    let crease2 = smoothstep(0.214, 0.226, q.y) * (1.0 - smoothstep(0.232, 0.246, q.y));
+    d += (0.0085 * crease1 + 0.006 * crease2) * fmask;
     let ax = vec3f(abs(q.x), q.y, q.z);
     // cheeks: a smile pushes them up and out (apple cheeks); small, like stuffing, not nut-pouches
     let sm = max(g_corners, 0.0);
@@ -246,11 +284,12 @@ fn skull(q: vec3f) -> vec2f {
     d = max(d, -sdSphere(ax - vec3f(0.020, -0.055, 0.28), 0.011));
     let h = hairAmt(q) * (1.0 - g_hat * smoothstep(0.12, 0.20, q.y));
     if (h > 0.0) {
-        // comb-over: a thin layer of strands, not a felt cap
-        let strand = vnoise(q * vec3f(72.0, 18.0, 18.0));
-        let thick = mix(0.010, 0.0045, smoothstep(0.04, 0.22, q.y))
-                  * mix(1.0, 1.22, smoothstep(0.12, 0.20, abs(q.x)));
-        d -= h * (thick + 0.0038 * strand);
+        // fuller swept-back comb-over with raised strand ridges (less flat cap)
+        let strand = vnoise(q * vec3f(68.0, 18.0, 16.0));
+        let ridge = vnoise(q * vec3f(145.0, 28.0, 22.0));
+        let thick = mix(0.015, 0.011, smoothstep(0.04, 0.24, q.y))
+                  * mix(1.0, 1.24, smoothstep(0.10, 0.20, abs(q.x)));
+        d -= h * (thick + 0.0065 * strand + 0.003 * ridge);
     }
     let b = beardAmt(q);
     if (b > 0.0) {
@@ -462,6 +501,13 @@ fn upperParts(q: vec3f) -> vec2f {
     }
     if (g_vulcan > 0.5) {
         r = U(r, vec2f(vulcanEars(ax), M_SKIN));
+    } else if (g_phones < 0.5 && g_longhair < 0.5) {
+        // soft round sewn-on felt ears when headphones and long hair aren't covering the sides
+        var ep = ax - vec3f(0.266, -0.028, -0.012);
+        ep.x *= 1.65;
+        let ear = smin(sdEllipsoid(ep, vec3f(0.058, 0.072, 0.048)),
+                       sdSphere(ax - vec3f(0.272, -0.068, -0.010), 0.030), 0.02);
+        r = U(r, vec2f(ear, M_SKIN));
     }
     if (g_hat > 0.5) {
         r = U(r, vec2f(wizardHat(q), M_SHIRT));       // felt; M_SHIRT is free in the head pass
@@ -518,13 +564,15 @@ fn lowerParts(q: vec3f) -> vec2f {
         r = vec2f(longBeard(q), M_BEARD);
     }
     if (g_beard > 0.5) {
-        // chin mass, then a cone to a rounded point (not a felt sausage). Tip stays on the canvas.
-        // plane-cut the start-sphere so it cannot bulge up into the mouth and hide --teeth
+        // chin mass, tapering to an organic wispy point; arched top avoids a flat ruler cut under the lip
         var gt = sdTaper(q, vec3f(0.0, -0.26, 0.16), vec3f(0.0, -0.58, 0.14), 0.108, 0.030);
-        gt = max(gt, q.y + 0.22);
+        let top_arch = 0.222 + 0.9 * q.x * q.x;
+        gt = max(gt, q.y + top_arch);
         gt = smin(gt, sdEllipsoid(q - vec3f(0.0, -0.36, 0.15), vec3f(0.072, 0.08, 0.048)), 0.04);
         gt = smin(gt, sdEllipsoid(q - vec3f(0.0, -0.28, 0.165), vec3f(0.118, 0.07, 0.058)), 0.045);
-        gt -= 0.009 * vnoise(q * vec3f(90.0, 6.0, 90.0));
+        let lock = vnoise(q * vec3f(52.0, 4.5, 52.0));
+        let strand = vnoise(q * vec3f(110.0, 7.0, 95.0));
+        gt -= 0.009 * strand + 0.005 * lock;
         r = U(r, vec2f(gt, M_BEARD));            // union (a long beard may already be set)
     }
     // tongue sunk into the jaw floor, well back from the lip (it read as a disk lolling out when seen
@@ -799,42 +847,37 @@ fn shade(p: vec3f, rd: vec3f, mat: f32, t: f32) -> vec3f {
     let long_fiber = felt && !scalp && !short_beard && (mat == M_HAIR || mat == M_BEARD);
 
     if (is_skin) {
-        // Antron fleece: softer micro-pile + gentle directional nap + subtle foam stuffing
-        let fq = q * vec3f(140.0, 118.0, 140.0);
-        let pile = (vnoise(fq) - 0.5) * aa_fine;
-        let nap = (vnoise(q * vec3f(65.0, 165.0, 65.0)) - 0.5) * aa_fine;
-        let mottle = vnoise(q * 28.0) - 0.5;
-        alb *= 1.0 + 0.14 * pile + 0.08 * nap + 0.10 * mottle;
-        let b = (vec3f(vnoise(fq + vec3f(7.1, 0.0, 0.0)), vnoise(fq + vec3f(0.0, 3.7, 0.0)),
-                       vnoise(fq + vec3f(0.0, 0.0, 5.3))) - vec3f(0.5)) * aa_fine;
-        let b2 = vec3f(vnoise(q * 6.5 + vec3f(2.1, 0.0, 0.0)), vnoise(q * 6.5 + vec3f(0.0, 4.3, 0.0)),
-                       vnoise(q * 6.5 + vec3f(0.0, 0.0, 1.9))) - vec3f(0.5);
-        n = normalize(n + 0.22 * b + 0.14 * b2);
+        // real mipmapped Antron fleece (tightly packed crisp fiber loops, NO cloudy cork mottle!)
+        let fl = sampleFleeceFull(q, n_geom, 3.8, px_w);
+        let micro_ao = mix(0.76, 1.08, fl[1].x);
+        let fiber_var = mix(0.90, 1.12, fl[1].y);
+        // tiny secondary fiber sheen sparkle at close range
+        let fl2 = sampleFleeceFull(q + vec3f(0.37, 0.19, 0.53), n_geom, 7.6, px_w);
+        alb *= micro_ao * fiber_var * mix(0.94, 1.07, fl2[1].x);
+        n = normalize(n + 0.52 * fl[0].xyz + 0.22 * fl2[0].xyz);
         // subtle tailored stitch tuck flanking the nose bridge on the head
         if (mat == M_SKIN && g_mode < 0.5) {
             let seam_d = abs(abs(q.x) - 0.048);
             let seam_y = smoothstep(-0.045, -0.015, q.y) * (1.0 - smoothstep(0.025, 0.05, q.y));
             let seam_z = smoothstep(0.18, 0.24, q.z);
             let tuck = (1.0 - smoothstep(0.001, 0.005, seam_d)) * seam_y * seam_z;
-            alb *= 1.0 - 0.10 * tuck;
+            alb *= 1.0 - 0.12 * tuck;
         }
     } else if (is_shirt) {
         if (g_plaid > 0.5) {
             alb = flannelPlaid(q.xy, alb);
         }
-        // fine cotton/oxford weave: high-frequency orthogonal threads + subtle slub, no checkerboard
+        // plush brushed wool/fleece shirt: mipmapped fleece loops + subtle fine weave
+        let fl = sampleFleeceFull(q, n_geom, 3.2, px_w);
         let wx = sin(q.x * 520.0 + q.y * 18.0) * 0.5 + 0.5;
         let wy = sin(q.y * 520.0 - q.x * 18.0) * 0.5 + 0.5;
-        let slub = (vnoise(q * vec3f(26.0, 140.0, 26.0)) - 0.5) * 0.05;
-        let weave = ((wx + wy - 1.0) * 0.032) * aa_weave;
-        let cloth_mottle = (vnoise(q * 22.0) - 0.5) * 0.07 + slub;
-        alb *= 1.0 + weave + cloth_mottle;
+        let weave = ((wx + wy - 1.0) * 0.028) * aa_weave;
+        alb *= mix(0.84, 1.08, fl[1].x) * mix(0.94, 1.08, fl[1].y) * (1.0 + weave);
         // subtle drape folds across chest & side torso
         let fold = sin(q.x * 13.0 + vnoise(q * 5.0) * 2.4) * smoothstep(-0.9, -0.2, q.y);
-        alb *= 1.0 + 0.045 * fold;
-        let bn = (vec3f(wx - 0.5, wy - 0.5, 0.0) * 0.06) * aa_weave;
-        let bd = vec3f(vnoise(q * 8.0 + vec3f(1.3, 0.0, 0.0)), vnoise(q * 8.0 + vec3f(0.0, 2.7, 0.0)), 0.0) - vec3f(0.5, 0.5, 0.0);
-        n = normalize(n + bn + 0.10 * bd);
+        alb *= 1.0 + 0.05 * fold;
+        let bn = (vec3f(wx - 0.5, wy - 0.5, 0.0) * 0.05) * aa_weave;
+        n = normalize(n + 0.36 * fl[0].xyz + bn);
         // crisp dashed topstitching along the placket edges (shirt-local x ~= +/-0.052)
         let sp = rotY(p, -g_yaw);
         let pl_edge = (1.0 - smoothstep(0.002, 0.006, abs(abs(sp.x) - 0.050)))
@@ -868,29 +911,32 @@ fn shade(p: vec3f, rd: vec3f, mat: f32, t: f32) -> vec3f {
     }
 
     if (scalp) {
-        let along = q.y * 0.50 + q.z * -0.85;
-        let clump = vnoise(vec3f(q.x * 38.0, along * 8.0, q.z * 6.0));
-        let strand = vnoise(vec3f(q.x * 95.0, along * 16.0, q.z * 9.0));
-        let strand2 = (vnoise(vec3f(q.x * 185.0, along * 32.0, q.y * 12.0)) - 0.5) * aa_strand;
-        alb *= 0.40 + 0.22 * clump + 0.52 * strand + 0.24 * strand2;
-        // salt-and-pepper: gray mixed through the brown, heavier at the temples and hairline
-        let pepper = smoothstep(0.32, 0.72, vnoise(q * vec3f(14.0, 4.0, 14.0)));
-        let temple = smoothstep(0.06, 0.16, abs(q.x));
+        let along = q.y * 0.45 + q.z * -0.88;
+        let clump = vnoise(vec3f(q.x * 42.0, along * 8.0, q.z * 6.0));
+        let strand = vnoise(vec3f(q.x * 105.0, along * 18.0, q.z * 10.0));
+        let wisp = smoothstep(0.62, 0.84, vnoise(vec3f(q.x * 150.0, along * 14.0, q.z * 12.0)));
+        let strand2 = (vnoise(vec3f(q.x * 210.0, along * 34.0, q.y * 12.0)) - 0.5) * aa_strand;
+        alb *= 0.34 + 0.24 * clump + 0.56 * strand + 0.24 * strand2;
+        // stronger salt-and-pepper: crisp silver strands swept through dark brown, heavier at temples
+        let pepper = smoothstep(0.30, 0.70, vnoise(q * vec3f(16.0, 4.5, 16.0)));
+        let temple = smoothstep(0.06, 0.15, abs(q.x));
         let rim = (1.0 - smoothstep(0.20, 0.30, q.y)) * smoothstep(0.04, 0.16, q.z);
-        alb = mix(alb, alb * vec3f(0.55, 0.55, 0.58) + vec3f(0.22), 0.46 * pepper + 0.42 * temple + 0.14 * rim);
-        n = normalize(n + (0.30 * (strand - 0.5) + 0.16 * (clump - 0.5)) * vec3f(1.0, 0.15, 0.22));
+        alb = mix(alb, alb * vec3f(0.52, 0.52, 0.55) + vec3f(0.26), 0.48 * pepper + 0.44 * temple + 0.14 * rim + 0.38 * wisp);
+        n = normalize(n + (0.34 * (strand - 0.5) + 0.18 * (clump - 0.5)) * vec3f(1.0, 0.15, 0.22));
     }
     if (short_beard) {
-        let clump = vnoise(vec3f(q.x * 46.0, q.y * 5.0, q.z * 8.0));
-        let strand = vnoise(vec3f(q.x * 115.0, q.y * 10.0, q.z * 14.0));
-        let strand2 = (vnoise(vec3f(q.x * 220.0, q.y * 24.0, q.z * 10.0)) - 0.5) * aa_strand;
-        alb *= 0.52 + 0.22 * clump + 0.46 * strand + 0.22 * strand2;
-        // silver mix, lighter toward the tip — gray named colour, not bleached white
+        let clump = vnoise(vec3f(q.x * 52.0, q.y * 5.0, q.z * 9.0));
+        let strand = vnoise(vec3f(q.x * 130.0, q.y * 10.0, q.z * 15.0));
+        let strand2 = (vnoise(vec3f(q.x * 240.0, q.y * 24.0, q.z * 10.0)) - 0.5) * aa_strand;
+        alb *= 0.48 + 0.24 * clump + 0.50 * strand + 0.24 * strand2;
+        // silver mix with wispy highlight strands, lighter toward the tip
         let hang = smoothstep(-0.28, -0.55, q.y);
-        alb = mix(alb, alb * vec3f(0.90, 0.90, 0.94) + vec3f(0.12), 0.38 + 0.32 * hang);
-        // subtle darkening in deep crevices between locks near the chin root
-        alb *= mix(0.84, 1.04, clump);
-        n = normalize(n + (0.28 * (strand - 0.5) + 0.18 * (clump - 0.5)) * vec3f(0.12, 1.0, 0.10));
+        let wisp = smoothstep(0.60, 0.85, strand);
+        alb = mix(alb, alb * vec3f(0.92, 0.92, 0.96) + vec3f(0.14), 0.38 + 0.34 * hang + 0.16 * wisp);
+        // subtle darkening in deep crevices between locks + gentle overhang shadow under the lower lip
+        let lip_ao = smoothstep(-0.275, -0.225, q.y);
+        alb *= mix(0.84, 1.06, clump) * mix(1.0, 0.72, lip_ao);
+        n = normalize(n + (0.32 * (strand - 0.5) + 0.20 * (clump - 0.5)) * vec3f(0.12, 1.0, 0.10));
     }
     if (mat == M_BROW) {
         let bstroke = vnoise(q * vec3f(34.0, 96.0, 34.0));
@@ -932,11 +978,13 @@ fn shade(p: vec3f, rd: vec3f, mat: f32, t: f32) -> vec3f {
         alb = mix(alb, vec3f(0.012), smoothstep(0.933, 0.947, k));
     }
     if (mat == M_SKIN && g_closed > 0.5 && g_mode < 0.5) {
-        // closed mouth: a stitched line along the hinge curve (bent by smile/frown via mouthDroop)
+        // closed mouth: a softly tucked, puckered fleece seam + gentle shadow beneath the lower lip
         let line = HINGE.y - mouthDroop() * q.x * q.x;
-        let lm = (1.0 - smoothstep(0.0025, 0.0055, abs(q.y - line))) *
-                 (1.0 - smoothstep(0.10, 0.12, abs(q.x))) * smoothstep(0.12, 0.17, q.z);
-        alb *= 1.0 - 0.82 * lm;
+        let dy = q.y - line;
+        let span = (1.0 - smoothstep(0.105, 0.130, abs(q.x))) * smoothstep(0.12, 0.17, q.z);
+        let lm = (1.0 - smoothstep(0.003, 0.0075, abs(dy))) * span;
+        let tuck_sh = (1.0 - smoothstep(0.002, 0.022, abs(dy + 0.008))) * span;
+        alb *= (1.0 - 0.85 * lm) * (1.0 - 0.18 * tuck_sh);
     }
     if (mat == M_LIP && g_closed > 0.5 && g_mode < 0.5) {
         // seam parting the upper and lower lip of a closed mouth
