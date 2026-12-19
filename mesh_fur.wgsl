@@ -126,6 +126,19 @@ fn vs(in: Vin, @builtin(instance_index) inst: u32) -> Vout {
         n = rotX(n, ang);
     }
 
+    // progressive foam neck bend in torso mode: anchored at collar (y<=0), follows relative head roll & pitch
+    if (mode > 0.5 && in.grp > 0.5) {
+        let bt = smoothstep(0.0, 0.85, p.y);
+        let n_pitch = pitch * bt * 0.55;
+        p = rotX(p, n_pitch);
+        n = rotX(n, n_pitch);
+        let n_roll = P.v[15].w * bt;
+        let rc = cos(n_roll);
+        let rs = sin(n_roll);
+        p = vec3f(p.x * rc + p.y * rs, -p.x * rs + p.y * rc, p.z);
+        n = vec3f(n.x * rc + n.y * rs, -n.x * rs + n.y * rc, n.z);
+    }
+
     let pw = select(rotY(rotX(p, pitch), yaw), rotY(p, yaw), mode > 0.5);
     let nw = normalize(select(rotY(rotX(n, pitch), yaw), rotY(n, yaw), mode > 0.5));
 

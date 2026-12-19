@@ -178,7 +178,7 @@ class MeshPuppet:
         v[8] = extra[2:]
         v[10, 1] = float(target_h)
         v[14] = (*self.light_tint, self.light_dir_x)
-        v[15] = (*self.ambient_tint, 0.0)
+        v[15] = (*self.ambient_tint, float(st.get("neck_roll", 0.0)))
         return v
 
     def _draw(self, w, h, params, vbuf, vcount, draw_strands=False):
@@ -251,14 +251,14 @@ class MeshPuppet:
         bgr, a = self._unpremultiply(rgba, (S, self.out_h))
         return bgr, a, self.nose_point(st)
 
-    def body(self, yaw, body_size, neck):
+    def body(self, yaw, body_size, neck, roll=0.0, pitch=0.0):
         u = BODY_UNIT
         w = int(math.ceil(BODY_W * u / 64.0)) * 64
         h = int((BODY_TOP + BODY_BOT) * u)
         ox, oy = w // 2, int(BODY_TOP * u)
         hu = 0.55 * body_size
         f = F_HEAD / hu
-        st = {"yaw": yaw, "pitch": 0.0}
+        st = {"yaw": yaw, "pitch": pitch, "neck_roll": roll}
         extra = (f, 0.0, u, ox, oy, 3.6)
         rgba = self._draw(w, h, self._params(st, 1.0, extra, h), self.body_vbuf, self.body_count, draw_strands=False)
         bgr, a = self._unpremultiply(rgba, (w, h))

@@ -1066,14 +1066,22 @@ def main():
                         unit = 0.55 * fh * args.scale * args.body_size
                         # torso turns a third as far as the head; re-rendered per 1.5 deg on the worker,
                         # and when --neck changes (i/k keys) since the neck length follows it
-                        bkey = (round(math.degrees(BODY_TURN * st["yaw"]) / 1.5), round(args.neck, 2))
+                        rb_q = round(BODY_ROLL * roll / 0.5) * 0.5
+                        nr_q = round((roll - rb_q) / 2.0) if args.renderer == "mesh" else 0
+                        np_q = round(math.degrees(st["pitch"]) / 3.0) if args.renderer == "mesh" else 0
+                        bkey = (round(math.degrees(BODY_TURN * st["yaw"]) / 1.5), round(args.neck, 2), nr_q, np_q)
                         if body_job is not None and body_job[1].done():
                             body = {"key": body_job[0], "src": body_job[1].result(), "q": None,
                                     "pos": body["pos"] if body else None}
                             body_job = None
                         if body_job is None and (body is None or body["key"] != bkey):
-                            body_job = (bkey, renderer.submit(gpu.body, math.radians(bkey[0] * 1.5),
-                                                              args.body_size, args.neck))
+                            if args.renderer == "mesh":
+                                body_job = (bkey, renderer.submit(gpu.body, math.radians(bkey[0] * 1.5),
+                                                                  args.body_size, args.neck,
+                                                                  math.radians(nr_q * 2.0), math.radians(np_q * 3.0)))
+                            else:
+                                body_job = (bkey, renderer.submit(gpu.body, math.radians(bkey[0] * 1.5),
+                                                                  args.body_size, args.neck))
                         if body is None:                      # very first body: wait for it
                             body = {"key": body_job[0], "src": body_job[1].result(), "q": None, "pos": None}
                             body_job = None
