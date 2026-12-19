@@ -759,10 +759,10 @@ def build_mesh_strands(cfg):
             if female and not hat:
                 # soft layered wavy shoulder-length hair parted off-center (NO flat brick top!)
                 if i < 1150:
-                    # flowing side curtains following a softly rounded crown curve (no square shoulders!)
+                    # flowing side curtains following a softly rounded dome (zero flat top!)
                     t_side = rng.uniform(0.0, 1.0)
-                    rx0 = side * (0.03 + 0.195 * (t_side ** 0.72))
-                    y0 = 0.292 - 2.2 * (rx0 * rx0) + rng.uniform(-0.010, 0.022)
+                    rx0 = side * (0.02 + 0.195 * (t_side ** 0.72))
+                    y0 = 0.304 - 3.1 * (rx0 * rx0) + rng.uniform(-0.010, 0.018)
                     z0 = rng.uniform(-0.04, 0.125)
                     length = rng.uniform(0.40, 0.56)
                     flare = rng.uniform(0.018, 0.052)
@@ -778,19 +778,19 @@ def build_mesh_strands(cfg):
                         pts[k, 1] = y0 - length * t
                         pts[k, 2] = z0 - 0.055 * (t ** 1.3) + 0.015 * math.cos(t * wf + wp) * t
                 else:
-                    # soft rounded crown locks flowing smoothly away from the off-center part
-                    u = rng.uniform(-0.18, 0.18)
-                    part_x = 0.032
+                    # rounded dome crown locks curving smoothly downward from the off-center part
+                    u = rng.uniform(-0.16, 0.16)
+                    part_x = 0.026
                     side = -1.0 if u < part_x else 1.0
-                    y0 = 0.285 + rng.uniform(-0.012, 0.025)
+                    y0 = 0.308 - 2.6 * (u * u) + rng.uniform(-0.008, 0.018)
                     z0 = rng.uniform(-0.02, 0.125)
-                    length = rng.uniform(0.24, 0.42)
+                    length = rng.uniform(0.26, 0.44)
                     n_seg = 7
                     pts = np.empty((n_seg, 3), np.float32)
                     for k in range(n_seg):
                         t = k / (n_seg - 1)
-                        pts[k, 0] = u + side * (0.095 * (t ** 0.72) + 0.04 * t)
-                        pts[k, 1] = y0 + 0.026 * math.sin(t * math.pi * 0.5) - length * (t ** 1.35)
+                        pts[k, 0] = u + side * (0.095 * (t ** 0.72) + 0.038 * t)
+                        pts[k, 1] = y0 + 0.018 * math.sin(t * math.pi * 0.45) - length * (t ** 1.25)
                         pts[k, 2] = z0 - 0.08 * t
                 w = rng.uniform(0.0036, 0.0072)
                 a0 = rng.uniform(0.75, 0.98)
