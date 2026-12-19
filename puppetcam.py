@@ -1100,10 +1100,15 @@ def main():
                             body["rolled"] = (rb, roll_sprite(*body["spr"], rb))
                         fc, fa, ox, oy = body["rolled"][1]
                         neck = args.neck * fh * args.scale
-                        want = np.array((head_c[0], head_c[1] + neck))
+                        # track the actual rotated base of the skull so the neck stays anchored under the
+                        # jaw on steep head tilts instead of trailing behind like a stick
+                        ax_c, ay_c = ANCHOR[0] * S, ANCHOR[1] * S + PADT
+                        skull_base = M @ np.array((ax_c, ay_c + args.neck * S, 1.0))
+                        want = np.array((head_c[0] + 0.65 * (skull_base[0] - head_c[0]),
+                                         head_c[1] + max(0.75 * neck, skull_base[1] - head_c[1])))
                         pos = want if body["pos"] is None else body["pos"] + args.body_follow * (want - body["pos"])
-                        dy = float(np.clip(pos[1] - head_c[1], 0.97 * neck, 1.03 * neck))
-                        dx = float(np.clip(pos[0] - head_c[0], -0.10 * neck, 0.10 * neck))
+                        dy = float(np.clip(pos[1] - head_c[1], 0.72 * neck, 1.03 * neck))
+                        dx = float(np.clip(pos[0] - head_c[0], -0.45 * neck, 0.45 * neck))
                         pos = np.array((head_c[0] + dx, head_c[1] + dy))
                         body["pos"] = pos
                         bx0, by0 = int(pos[0] - ox), int(pos[1] - oy)
