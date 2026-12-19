@@ -696,16 +696,19 @@ def build_body_mesh(cfg):
 
     # 20-ring slightly flared neck tagged group=1.0 so mesh_fur.wgsl bends it smoothly with head roll/pitch
     nu3, nv3 = 32, 20
-    u3, v3 = np.meshgrid(np.linspace(0, 2 * math.pi, nu3 + 1), np.linspace(-0.25, 0.85, nv3 + 1))
-    nr0 = 0.142 if female else 0.165
-    t_base = np.clip((0.35 - v3) / 0.60, 0.0, 1.0)
-    t_top = np.clip((v3 - 0.50) / 0.35, 0.0, 1.0)
-    nr = nr0 * (1.0 + 0.16 * (t_base ** 2) + 0.08 * (t_top ** 2))
+    u3, v3 = np.meshgrid(np.linspace(0, 2 * math.pi, nu3 + 1), np.linspace(0.0, 1.0, nv3 + 1))
+    nr0 = 0.132 if female else 0.150
+    y_bot, y_top = -0.25, 0.56
+    ny = y_bot + (y_top - y_bot) * v3
+    # gentle flare at the collar, taper upward, and rounded hemisphere cap (never pokes past the jaw!)
+    t_base = np.clip((0.40 - v3) / 0.40, 0.0, 1.0)
+    taper = 1.0 - 0.18 * v3 + 0.14 * (t_base ** 2)
+    cap = np.sqrt(np.clip(1.0 - np.clip((v3 - 0.72) / 0.28, 0.0, 1.0) ** 2, 0.0, 1.0))
+    nr = nr0 * taper * cap
     nx = nr * np.sin(u3)
-    ny = v3
     nz = nr * np.cos(u3)
     parts.append(_pack_mesh(np.stack([nx, ny, nz], axis=-1).reshape(-1, 3), _uv_sphere_idx(nu3, nv3),
-                            skin_c * 0.94, group=1.0, mat_id=0, fur_scale=0.9))
+                            skin_c * 0.94, group=1.0, mat_id=0, fur_scale=0.85))
 
     return np.vstack(parts).astype(np.float32)
 
